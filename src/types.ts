@@ -1,0 +1,74 @@
+export interface Profile {
+  id: string;
+  email: string;
+  role: 'admin' | 'colaborador';
+  nome_completo: string | null;
+  matricula: string | null;
+  data_nascimento: string | null; // format YYYY-MM-DD
+  codigo_identificacao: string | null;
+  codigo_alterado: boolean;
+  criado_em: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  practices: string[];
+  steps: string[];
+  suggestions: string[];
+  created_at: string;
+}
+
+export interface Scenario {
+  id: string;
+  category_name: string;
+  title: string;
+  client_name: string;
+  client_avatar: string | null;
+  nivel: 1 | 2 | 3; // 1: Fácil, 2: Médio, 3: Difícil
+  created_at: string;
+}
+
+export interface ChatStep {
+  id: string;
+  scenario_id: string;
+  step_key: string;
+  client_message: string | null;
+  is_system_action: boolean;
+  system_message: string | null;
+}
+
+export interface ChatOption {
+  id: string;
+  step_id: string;
+  option_text: string;
+  points: number;
+  next_step_key: string;
+}
+
+export interface SimulationResult {
+  id: string;
+  user_id: string;
+  category_name: string;
+  scenario_id: string;
+  assertividade: number;
+  tma: string;
+  passed: boolean;
+  correct_decisions: number;
+  total_decisions: number;
+  attempts: number;
+  last_attempt: string;
+}
+
+// Frontend tree interfaces
+export interface ChatStepWithOptions extends ChatStep {
+  options: ChatOption[];
+}
+
+export interface ScenarioWithSteps extends Scenario {
+  steps: Record<string, ChatStepWithOptions>;
+  // Runtime generated properties
+  avatar?: string;
+  clientName?: string;
+  uniqueId?: string;
+}
