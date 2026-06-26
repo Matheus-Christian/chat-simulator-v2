@@ -72,3 +72,23 @@ export interface ScenarioWithSteps extends Scenario {
   clientName?: string;
   uniqueId?: string;
 }
+
+export interface EvaluationQuestion {
+  id: string;
+  category_name: string;
+  question_text: string;
+  options: string[];
+  correct_option_idx: number;
+  created_at: string;
+}
+
+export interface EvaluationResult {
+  id: string;
+  user_id: string;
+  category_name: string;
+  score: number;
+  passed: boolean;
+  attempts: number;
+  last_attempt: string;
+}
+

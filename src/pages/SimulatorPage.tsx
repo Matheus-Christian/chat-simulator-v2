@@ -6,7 +6,8 @@ import { ChatList } from '../components/ChatList';
 import { ChatArea } from '../components/ChatArea';
 import { GuidancePopup } from '../components/GuidancePopup';
 import { ResultModal } from '../components/ResultModal';
-import type { Category, Scenario, SimulationResult, ChatStepWithOptions, ChatOption } from '../types';
+import { EvaluationModal } from '../components/EvaluationModal';
+import type { Category, Scenario, SimulationResult, ChatStepWithOptions, ChatOption, EvaluationResult } from '../types';
 import logoImg from '../assets/logo.png';
 
 interface Message {
@@ -27,8 +28,13 @@ export const SimulatorPage: React.FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [results, setResults] = useState<SimulationResult[]>([]);
+  const [evaluationResults, setEvaluationResults] = useState<EvaluationResult[]>([]);
   const [scenariosUnread, setScenariosUnread] = useState<Record<string, boolean>>({});
   const [loadingData, setLoadingData] = useState(true);
+
+  // Evaluation modal state
+  const [evalModalOpen, setEvalModalOpen] = useState(false);
+  const [evalCategoryName, setEvalCategoryName] = useState<string>('');
 
   // Active game states
   const [activeScenario, setActiveScenario] = useState<Scenario | null>(null);
@@ -57,6 +63,9 @@ export const SimulatorPage: React.FC = () => {
   // Refs for timers
   const tmaIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeStepsRef = useRef<Record<string, ChatStepWithOptions>>({});
+  const totalDecisionsRef = useRef(0);
+  const correctDecisionsRef = useRef(0);
+  const scoreRef = useRef(0);
 
   // Listen to resize
   useEffect(() => {
@@ -119,6 +128,14 @@ export const SimulatorPage: React.FC = () => {
         .eq('user_id', user.id);
       if (resErr) throw resErr;
       setResults(resData || []);
+
+      // Load collaborator's evaluation results
+      const { data: evalResData, error: evalResErr } = await supabase
+        .from('evaluation_results')
+        .select('*')
+        .eq('user_id', user.id);
+      if (evalResErr) throw evalResErr;
+      setEvaluationResults(evalResData || []);
 
       // Set all as unread initially
       const unreadMap: Record<string, boolean> = {};
@@ -207,6 +224,9 @@ export const SimulatorPage: React.FC = () => {
     setScore(0);
     setCorrectDecisions(0);
     setTotalDecisions(0);
+    scoreRef.current = 0;
+    correctDecisionsRef.current = 0;
+    totalDecisionsRef.current = 0;
     setProtocol(Math.floor(100000000 + Math.random() * 900000000).toString());
     setIsGuidanceOpen(false);
     
@@ -338,10 +358,14 @@ export const SimulatorPage: React.FC = () => {
     // Add operators message
     setMessages(prev => [...prev, { text: option.option_text, type: 'out', time: getFormattedTime() }]);
 
-    const newTotalDecisions = totalDecisions + 1;
+    const newTotalDecisions = totalDecisionsRef.current + 1;
     const isCorrect = option.points > 0;
-    const newCorrectDecisions = isCorrect ? correctDecisions + 1 : correctDecisions;
-    const newScore = score + option.points;
+    const newCorrectDecisions = isCorrect ? correctDecisionsRef.current + 1 : correctDecisionsRef.current;
+    const newScore = scoreRef.current + option.points;
+
+    totalDecisionsRef.current = newTotalDecisions;
+    correctDecisionsRef.current = newCorrectDecisions;
+    scoreRef.current = newScore;
 
     setTotalDecisions(newTotalDecisions);
     setCorrectDecisions(newCorrectDecisions);
@@ -367,7 +391,10 @@ export const SimulatorPage: React.FC = () => {
   const saveProgressToDatabase = async () => {
     if (!user || !activeScenario) return;
 
-    const currentAccuracy = totalDecisions > 0 ? Math.round((correctDecisions / totalDecisions) * 100) : 0;
+    const currentTotalDecisions = totalDecisionsRef.current;
+    const currentCorrectDecisions = correctDecisionsRef.current;
+
+    const currentAccuracy = currentTotalDecisions > 0 ? Math.round((currentCorrectDecisions / currentTotalDecisions) * 100) : 0;
     const isPassed = currentAccuracy >= 80;
     const tmaFormatted = getTmaText();
 
@@ -398,8 +425,8 @@ export const SimulatorPage: React.FC = () => {
             assertividade: finalAccuracy,
             tma: tmaFormatted, // save latest tma
             passed: finalPassed,
-            correct_decisions: correctDecisions,
-            total_decisions: totalDecisions,
+            correct_decisions: currentCorrectDecisions,
+            total_decisions: currentTotalDecisions,
             attempts: finalAttempts,
             last_attempt: new Date().toISOString()
           })
@@ -417,8 +444,8 @@ export const SimulatorPage: React.FC = () => {
             assertividade: finalAccuracy,
             tma: tmaFormatted,
             passed: finalPassed,
-            correct_decisions: correctDecisions,
-            total_decisions: totalDecisions,
+            correct_decisions: currentCorrectDecisions,
+            total_decisions: currentTotalDecisions,
             attempts: finalAttempts,
             last_attempt: new Date().toISOString()
           });
@@ -448,6 +475,9 @@ export const SimulatorPage: React.FC = () => {
     setScore(0);
     setCorrectDecisions(0);
     setTotalDecisions(0);
+    scoreRef.current = 0;
+    correctDecisionsRef.current = 0;
+    totalDecisionsRef.current = 0;
 
     if (isMobile) {
       setSidebarHidden(false);
@@ -562,11 +592,16 @@ export const SimulatorPage: React.FC = () => {
             categories={categories}
             scenarios={scenarios}
             results={results}
+            evaluationResults={evaluationResults}
             user={user!}
             searchQuery={searchQuery}
             activeScenarioId={activeScenario?.id || null}
             onSelectScenario={handleSelectScenario}
             scenariosUnread={scenariosUnread}
+            onOpenEvaluation={(catName) => {
+              setEvalCategoryName(catName);
+              setEvalModalOpen(true);
+            }}
           />
         )}
       </Sidebar>
@@ -605,6 +640,17 @@ export const SimulatorPage: React.FC = () => {
         totalDecisions={totalDecisions}
         tma={getTmaText()}
         onClose={handleCloseResultModal}
+      />
+
+      {/* Evaluation Modal */}
+      <EvaluationModal
+        isOpen={evalModalOpen}
+        categoryName={evalCategoryName}
+        userId={user!.id}
+        onClose={() => {
+          setEvalModalOpen(false);
+          loadInitialData();
+        }}
       />
     </div>
   );

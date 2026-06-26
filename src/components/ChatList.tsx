@@ -13,22 +13,26 @@ interface ChatListProps {
   categories: Category[];
   scenarios: Scenario[];
   results: SimulationResult[];
+  evaluationResults: any[];
   user: Profile;
   searchQuery: string;
   activeScenarioId: string | null;
   onSelectScenario: (scen: Scenario) => void;
   scenariosUnread: Record<string, boolean>;
+  onOpenEvaluation: (categoryName: string) => void;
 }
 
 export const ChatList: React.FC<ChatListProps> = ({
   categories,
   scenarios,
   results,
+  evaluationResults,
   user,
   searchQuery,
   activeScenarioId,
   onSelectScenario,
   scenariosUnread,
+  onOpenEvaluation,
 }) => {
   // Collapsed state for each category
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -36,7 +40,7 @@ export const ChatList: React.FC<ChatListProps> = ({
   const toggleCategory = (catName: string) => {
     setCollapsedCategories(prev => ({
       ...prev,
-      [catName]: !prev[catName],
+      [catName]: !(prev[catName] ?? true),
     }));
   };
 
@@ -77,7 +81,7 @@ export const ChatList: React.FC<ChatListProps> = ({
         const catScenarios = groupedScenarios[cat.name] || [];
         if (catScenarios.length === 0 && searchQuery) return null; // hide empty categories during search
 
-        const isCollapsed = collapsedCategories[cat.name] ?? false;
+        const isCollapsed = collapsedCategories[cat.name] ?? true;
 
         // Group scenarios in this category by level for locking logic
         const l1Scenarios = catScenarios.filter(s => s.nivel === 1);
@@ -100,16 +104,63 @@ export const ChatList: React.FC<ChatListProps> = ({
         const canAccessL2 = user.role === 'admin' || passedAllL1;
         const canAccessL3 = user.role === 'admin' || (passedAllL1 && passedAllL2);
 
+        // Check if user has passed all scenarios in this category
+        const passedAllScenarios = catScenarios.length > 0 && catScenarios.every(scen => {
+          const res = results.find(r => r.scenario_id === scen.id);
+          return res?.passed === true;
+        });
+
+        // Find evaluation result for this category
+        const evalRes = evaluationResults?.find(e => e.category_name === cat.name);
+        const hasPassedEval = evalRes?.passed === true;
+        const evalScore = evalRes ? Math.round(Number(evalRes.score)) : 0;
+
         return (
           <div key={cat.id}>
             {/* Category Header */}
             <div 
               className={`category-header ${isCollapsed ? 'collapsed' : ''}`}
               onClick={() => toggleCategory(cat.name)}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
             >
               <span>{cat.name} ({catScenarios.length})</span>
-              <ChevronDown size={14} />
+              
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }} onClick={(e) => e.stopPropagation()}>
+                {user.role === 'colaborador' && (
+                  <button
+                    onClick={() => {
+                      if (!passedAllScenarios) {
+                        alert('Esta avaliação está bloqueada. Conclua com sucesso todos os cenários desta categoria (assertividade >= 80%) para liberá-la.');
+                        return;
+                      }
+                      onOpenEvaluation(cat.name);
+                    }}
+                    className={`evaluation-badge-btn ${hasPassedEval ? 'completed' : passedAllScenarios ? 'unlocked' : 'locked'}`}
+                    title={
+                      hasPassedEval 
+                        ? `Aprovado com ${evalScore}% de acerto` 
+                        : passedAllScenarios 
+                          ? 'Avaliação de Conteúdo liberada!' 
+                          : 'Conclua todos os cenários da categoria para liberar a avaliação'
+                    }
+                  >
+                    {hasPassedEval ? (
+                      <>
+                        <Check size={10} style={{ strokeWidth: 3 }} /> {evalScore}%
+                      </>
+                    ) : passedAllScenarios ? (
+                      'Avaliar'
+                    ) : (
+                      <>
+                        <Lock size={10} /> Avaliar
+                      </>
+                    )}
+                  </button>
+                )}
+                <ChevronDown size={14} />
+              </div>
             </div>
+
 
             {/* Category Group */}
             <div className={`category-group ${isCollapsed ? 'collapsed' : ''}`}>

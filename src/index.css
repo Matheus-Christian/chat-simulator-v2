@@ -1756,3 +1756,145 @@ body {
     0%, 80%, 100% { transform: scale(0); }
     40% { transform: scale(1); }
 }
+
+@keyframes modalIn {
+    from {
+        opacity: 0;
+        transform: scale(0.95) translateY(-20px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+
+/* ====================================================================
+   Estilos de Avaliações
+   ==================================================================== */
+
+.evaluation-badge-btn {
+    padding: 3px 8px;
+    font-size: 10px;
+    border-radius: 12px;
+    border: none;
+    cursor: pointer;
+    font-weight: 700;
+    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+
+.evaluation-badge-btn.locked {
+    background-color: #e2e8f0;
+    color: #94a3b8;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.evaluation-badge-btn.unlocked {
+    background-color: var(--brand-red);
+    color: white;
+}
+.evaluation-badge-btn.unlocked:hover {
+    background-color: var(--brand-red-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 6px -1px rgba(209, 11, 23, 0.2), 0 2px 4px -1px rgba(209, 11, 23, 0.1);
+}
+
+.evaluation-badge-btn.completed {
+    background-color: #2ecc71;
+    color: white;
+}
+.evaluation-badge-btn.completed:hover {
+    background-color: #27ae60;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 6px -1px rgba(46, 204, 113, 0.2), 0 2px 4px -1px rgba(46, 204, 113, 0.1);
+}
+
+.eval-option-card {
+    transition: all 0.15s ease-in-out;
+}
+.eval-option-card:hover {
+    border-color: #fca5a5 !important;
+    background-color: #fffaf9 !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05) !important;
+}
+
+.eval-option-card:active {
+    transform: translateY(0);
+}
+
+/* ====================================================================
+   Estilos da Árvore de Decisão Visual (Editor de Cenários)
+   ==================================================================== */
+
+.view-mode-toggle .toggle-btn {
+    transition: all 0.2s ease-in-out;
+}
+.view-mode-toggle .toggle-btn:hover:not(.active) {
+    background-color: #f1f5f9 !important;
+}
+
+.tree-node-card {
+    position: relative;
+    user-select: none;
+}
+
+.tree-node-card:hover:not(.terminal) {
+    border-color: #94a3b8 !important;
+    transform: translateY(-2px);
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.04) !important;
+}
+
+.tree-node-card.selected {
+    border-color: var(--brand-red) !important;
+    transform: translateY(0) !important;
+}
+
+.tree-svg-connections path {
+    transition: stroke 0.25s ease-in-out;
+}
+
+/* Scrollbars customizadas para o canvas da árvore */
+.tree-board::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+.tree-board::-webkit-scrollbar-track {
+    background: #f1f5f9;
+}
+.tree-board::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 6px;
+}
+.tree-board::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+}
+
+/* Responsividade do painel dividido */
+@media (max-width: 992px) {
+    .tree-split-layout {
+        flex-direction: column !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+    .tree-board {
+        height: 350px !important;
+        min-height: 350px !important;
+    }
+    .tree-editor-panel {
+        width: 100% !important;
+        border-left: none !important;
+        border-top: 1px solid #e2e8f0;
+        padding-left: 0 !important;
+        padding-top: 20px;
+        height: auto !important;
+        overflow: visible !important;
+    }
+}
+
+

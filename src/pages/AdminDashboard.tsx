@@ -14,7 +14,7 @@ export const AdminDashboard: React.FC = () => {
   const { user, logout } = useAuth();
   
   // Tabs
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'categories' | 'scenarios' | 'colaboradores' | 'admins' | 'backup'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'categories' | 'scenarios' | 'colaboradores' | 'admins' | 'backup' | 'evaluations'>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   // Lists state
@@ -23,6 +23,13 @@ export const AdminDashboard: React.FC = () => {
   const [collaborators, setCollaborators] = useState<Profile[]>([]);
   const [adminsList, setAdminsList] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Evaluations Editor State
+  const [selectedEvalCategory, setSelectedEvalCategory] = useState<string | null>(null);
+  const [editingQuestions, setEditingQuestions] = useState<any[]>([]);
+  const [loadingQuestions, setLoadingQuestions] = useState(false);
+  const [savingQuestions, setSavingQuestions] = useState(false);
+  const [reportEvalResults, setReportEvalResults] = useState<any[]>([]);
 
   // Filter & Search
   const [filterCategory, setFilterCategory] = useState('');
@@ -306,6 +313,7 @@ export const AdminDashboard: React.FC = () => {
     setIsReportModalOpen(true);
     setLoadingReport(true);
     setReportResults([]);
+    setReportEvalResults([]);
 
     try {
       const { data, error } = await supabase
@@ -315,10 +323,99 @@ export const AdminDashboard: React.FC = () => {
 
       if (error) throw error;
       setReportResults(data || []);
+
+      const { data: evalData, error: evalErr } = await supabase
+        .from('evaluation_results')
+        .select('*')
+        .eq('user_id', colab.id);
+
+      if (evalErr) throw evalErr;
+      setReportEvalResults(evalData || []);
     } catch (err: any) {
       console.error(err);
     } finally {
       setLoadingReport(false);
+    }
+  };
+
+  const loadCategoryQuestions = async (catName: string) => {
+    try {
+      setLoadingQuestions(true);
+      const { data, error } = await supabase
+        .from('evaluation_questions')
+        .select('*')
+        .eq('category_name', catName)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+
+      // Ensure we always have exactly 5 questions
+      const formatted = Array.from({ length: 5 }).map((_, idx) => {
+        const existing = data?.[idx];
+        return {
+          id: existing?.id || '',
+          category_name: catName,
+          question_text: existing?.question_text || '',
+          options: existing?.options || ['', '', '', ''],
+          correct_option_idx: existing?.correct_option_idx ?? 0
+        };
+      });
+
+      setEditingQuestions(formatted);
+    } catch (err) {
+      console.error(err);
+      alert('Erro ao carregar questões.');
+    } finally {
+      setLoadingQuestions(false);
+    }
+  };
+
+  const updateQuestionField = (qIdx: number, field: string, value: any) => {
+    setEditingQuestions(prev => {
+      const copy = [...prev];
+      copy[qIdx] = {
+        ...copy[qIdx],
+        [field]: value
+      };
+      return copy;
+    });
+  };
+
+  const handleSaveQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEvalCategory) return;
+    setSavingQuestions(true);
+
+    try {
+      for (const question of editingQuestions) {
+        const payload = {
+          category_name: selectedEvalCategory,
+          question_text: question.question_text,
+          options: question.options,
+          correct_option_idx: question.correct_option_idx
+        };
+
+        if (question.id) {
+          const { error } = await supabase
+            .from('evaluation_questions')
+            .update(payload)
+            .eq('id', question.id);
+          if (error) throw error;
+        } else {
+          const { error } = await supabase
+            .from('evaluation_questions')
+            .insert(payload);
+          if (error) throw error;
+        }
+      }
+
+      alert('Questões salvas com sucesso!');
+      loadCategoryQuestions(selectedEvalCategory);
+    } catch (err: any) {
+      console.error(err);
+      alert('Erro ao salvar questões: ' + err.message);
+    } finally {
+      setSavingQuestions(false);
     }
   };
 
@@ -537,6 +634,9 @@ export const AdminDashboard: React.FC = () => {
           </a>
           <a onClick={() => { setActiveTab('admins'); setIsSidebarOpen(false); }} className={activeTab === 'admins' ? 'active' : ''}>
             <ShieldAlert size={18} /> Administradores
+          </a>
+          <a onClick={() => { setActiveTab('evaluations'); setIsSidebarOpen(false); }} className={activeTab === 'evaluations' ? 'active' : ''}>
+            <FileText size={18} /> Avaliações
           </a>
           <a onClick={() => { setActiveTab('backup'); setIsSidebarOpen(false); }} className={activeTab === 'backup' ? 'active' : ''}>
             <Database size={18} /> Backup & Restauração
@@ -873,6 +973,135 @@ export const AdminDashboard: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* --- EVALUATIONS TAB --- */}
+              {activeTab === 'evaluations' && (
+                <div>
+                  <div className="section-header">
+                    <h1 style={{ fontSize: '22px', fontWeight: '800' }}>Avaliações por Categoria</h1>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '20px', minHeight: '60vh' }}>
+                    {/* Left Sidebar - Categories List */}
+                    <div style={{ width: '250px', borderRight: '1px solid var(--border-color)', paddingRight: '15px' }}>
+                      <h3 style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '10px' }}>Categorias</h3>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {categories.map((cat) => (
+                          <button
+                            key={cat.id}
+                            onClick={() => {
+                              setSelectedEvalCategory(cat.name);
+                              loadCategoryQuestions(cat.name);
+                            }}
+                            className="secondary-btn"
+                            style={{
+                              justifyContent: 'flex-start',
+                              textAlign: 'left',
+                              width: '100%',
+                              backgroundColor: selectedEvalCategory === cat.name ? 'var(--admin-sidebar-bg)' : '#fff',
+                              color: selectedEvalCategory === cat.name ? '#fff' : 'var(--text-primary)',
+                              borderColor: selectedEvalCategory === cat.name ? 'var(--admin-sidebar-bg)' : 'var(--border-color)',
+                            }}
+                          >
+                            {cat.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Right Panel - 5 Questions Editor */}
+                    <div style={{ flex: 1, paddingLeft: '10px' }}>
+                      {!selectedEvalCategory ? (
+                        <div className="empty-state">
+                          Selecione uma categoria ao lado para gerenciar as questões da avaliação.
+                        </div>
+                      ) : loadingQuestions ? (
+                        <div style={{ textAlign: 'center', padding: '40px' }}>Carregando questões...</div>
+                      ) : (
+                        <form onSubmit={handleSaveQuestions} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <h2 style={{ fontSize: '18px', fontWeight: '700' }}>
+                              Questões: {selectedEvalCategory}
+                            </h2>
+                            <button type="submit" className="primary-btn" disabled={savingQuestions}>
+                              {savingQuestions ? 'Salvando...' : 'Salvar Questões'}
+                            </button>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
+                            {Array.from({ length: 5 }).map((_, qIdx) => {
+                              const question = editingQuestions[qIdx] || {
+                                id: '',
+                                category_name: selectedEvalCategory,
+                                question_text: '',
+                                options: ['', '', '', ''],
+                                correct_option_idx: 0
+                              };
+
+                              return (
+                                <div key={qIdx} style={{ background: '#f8fafc', padding: '20px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                                  <h4 style={{ fontSize: '14px', fontWeight: '700', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <span style={{ backgroundColor: 'var(--brand-red)', color: '#fff', borderRadius: '50%', width: '20px', height: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px' }}>
+                                      {qIdx + 1}
+                                    </span>
+                                    Questão {qIdx + 1}
+                                  </h4>
+
+                                  <div className="form-group" style={{ marginBottom: '15px' }}>
+                                    <label>Texto da Pergunta</label>
+                                    <input
+                                      type="text"
+                                      placeholder="Digite a pergunta da avaliação..."
+                                      value={question.question_text}
+                                      onChange={(e) => updateQuestionField(qIdx, 'question_text', e.target.value)}
+                                      required
+                                    />
+                                  </div>
+
+                                  <div className="form-group">
+                                    <label>Alternativas (Selecione a correta)</label>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                      {Array.from({ length: 4 }).map((_, oIdx) => (
+                                        <div key={oIdx} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                          <input
+                                            type="radio"
+                                            name={`correct-answer-${qIdx}`}
+                                            checked={question.correct_option_idx === oIdx}
+                                            onChange={() => updateQuestionField(qIdx, 'correct_option_idx', oIdx)}
+                                            style={{ cursor: 'pointer', width: '18px', height: '18px' }}
+                                          />
+                                          <input
+                                            type="text"
+                                            placeholder={`Alternativa ${oIdx + 1}...`}
+                                            value={question.options[oIdx] || ''}
+                                            onChange={(e) => {
+                                              const newOpts = [...question.options];
+                                              newOpts[oIdx] = e.target.value;
+                                              updateQuestionField(qIdx, 'options', newOpts);
+                                            }}
+                                            required
+                                            style={{ flex: 1 }}
+                                          />
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+                            <button type="submit" className="primary-btn" disabled={savingQuestions}>
+                              {savingQuestions ? 'Salvando...' : 'Salvar Questões'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1149,50 +1378,106 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </div>
 
-            <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+            <div style={{ maxHeight: '60vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '25px' }}>
               {loadingReport ? (
                 <div style={{ textAlign: 'center', padding: '40px' }}>Carregando resultados...</div>
-              ) : reportResults.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
-                  Nenhum treinamento realizado por este colaborador ainda.
-                </div>
               ) : (
-                <table className="colab-table" style={{ width: '100%' }}>
-                  <thead>
-                    <tr>
-                      <th style={{ textAlign: 'left' }}>Categoria</th>
-                      <th>Cenário (ID)</th>
-                      <th>Assertividade</th>
-                      <th>Decisões</th>
-                      <th>TMA</th>
-                      <th>Status</th>
-                      <th>Tentativas</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {reportResults.map(r => {
-                      const isPassed = r.passed;
-                      return (
-                        <tr key={r.id}>
-                          <td style={{ textAlign: 'left', fontWeight: '500' }}>{r.category_name}</td>
-                          <td><code>{r.scenario_id}</code></td>
-                          <td style={{ fontWeight: 'bold' }}>{Math.round(Number(r.assertividade))}%</td>
-                          <td>{r.correct_decisions}/{r.total_decisions}</td>
-                          <td>{r.tma}</td>
-                          <td>
-                            <span 
-                              className="badge" 
-                              style={{ backgroundColor: isPassed ? '#2ecc71' : '#e74c3c' }}
-                            >
-                              {isPassed ? 'Aprovado' : 'Reprovado'}
-                            </span>
-                          </td>
-                          <td>{r.attempts}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <>
+                  <div>
+                    <h3 style={{ fontSize: '15px', fontWeight: '700', marginBottom: '10px', color: 'var(--admin-sidebar-bg)' }}>
+                      Simulações de Cenários
+                    </h3>
+                    {reportResults.length === 0 ? (
+                      <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-secondary)', background: '#f8fafc', borderRadius: '6px' }}>
+                        Nenhuma simulação realizada por este colaborador ainda.
+                      </div>
+                    ) : (
+                      <table className="colab-table" style={{ width: '100%' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ textAlign: 'left' }}>Categoria</th>
+                            <th>Cenário (ID)</th>
+                            <th>Assertividade</th>
+                            <th>Decisões</th>
+                            <th>TMA</th>
+                            <th>Status</th>
+                            <th>Tentativas</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {reportResults.map(r => {
+                            const isPassed = r.passed;
+                            return (
+                              <tr key={r.id}>
+                                <td style={{ textAlign: 'left', fontWeight: '500' }}>{r.category_name}</td>
+                                <td><code>{r.scenario_id}</code></td>
+                                <td style={{ fontWeight: 'bold' }}>{Math.round(Number(r.assertividade))}%</td>
+                                <td>{r.correct_decisions}/{r.total_decisions}</td>
+                                <td>{r.tma}</td>
+                                <td>
+                                  <span 
+                                    className="badge" 
+                                    style={{ backgroundColor: isPassed ? '#2ecc71' : '#e74c3c' }}
+                                  >
+                                    {isPassed ? 'Aprovado' : 'Reprovado'}
+                                  </span>
+                                </td>
+                                <td>{r.attempts}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 style={{ fontSize: '15px', fontWeight: '700', marginBottom: '10px', color: 'var(--admin-sidebar-bg)' }}>
+                      Avaliações de Conteúdo (Teóricas)
+                    </h3>
+                    {reportEvalResults.length === 0 ? (
+                      <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-secondary)', background: '#f8fafc', borderRadius: '6px' }}>
+                        Nenhuma avaliação realizada por este colaborador ainda.
+                      </div>
+                    ) : (
+                      <table className="colab-table" style={{ width: '100%' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ textAlign: 'left' }}>Categoria</th>
+                            <th>Nota (Acerto)</th>
+                            <th>Status</th>
+                            <th>Tentativas</th>
+                            <th>Última Tentativa</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {reportEvalResults.map(r => {
+                            const isPassed = r.passed;
+                            const lastAttemptDate = r.last_attempt 
+                              ? new Date(r.last_attempt).toLocaleString('pt-BR') 
+                              : '-';
+                            return (
+                              <tr key={r.id}>
+                                <td style={{ textAlign: 'left', fontWeight: '500' }}>{r.category_name}</td>
+                                <td style={{ fontWeight: 'bold' }}>{Math.round(Number(r.score))}%</td>
+                                <td>
+                                  <span 
+                                    className="badge" 
+                                    style={{ backgroundColor: isPassed ? '#2ecc71' : '#e74c3c' }}
+                                  >
+                                    {isPassed ? 'Aprovado' : 'Reprovado'}
+                                  </span>
+                                </td>
+                                <td>{r.attempts}</td>
+                                <td>{lastAttemptDate}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </>
               )}
             </div>
 

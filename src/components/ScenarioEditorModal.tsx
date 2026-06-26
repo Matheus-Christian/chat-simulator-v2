@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Plus, Trash } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { X, Plus, Trash, Eye, List } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Scenario } from '../types';
 
@@ -45,6 +45,14 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
   const [steps, setSteps] = useState<Record<string, ChatStepInput>>({});
   const [isSaving, setIsSaving] = useState(false);
 
+  // Tree View State
+  const [viewMode, setViewMode] = useState<'tree' | 'list'>('tree');
+  const [selectedNodeKey, setSelectedNodeKey] = useState<string>('start');
+  const [paths, setPaths] = useState<Array<{ d: string; isCorrect: boolean; key: string }>>([]);
+
+  const boardRef = useRef<HTMLDivElement>(null);
+  const boardContentRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (isOpen) {
       if (scenario) {
@@ -78,6 +86,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
             ]
           }
         });
+        setSelectedNodeKey('start');
       }
     }
   }, [isOpen, scenario, categories]);
@@ -135,6 +144,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
       }
 
       setSteps(stepsMap);
+      setSelectedNodeKey('start');
     } catch (e) {
       console.error(e);
       alert('Erro ao carregar os passos do cenário.');
@@ -164,6 +174,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
         ]
       }
     }));
+    setSelectedNodeKey(cleanKey);
   };
 
   const handleDeleteStep = (key: string) => {
@@ -174,6 +185,9 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
         delete copy[key];
         return copy;
       });
+      if (selectedNodeKey === key) {
+        setSelectedNodeKey('start');
+      }
     }
   };
 
@@ -184,8 +198,6 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
         ...copy[key],
         [field]: value
       };
-      
-      // If toggled is_system_action to true, adjust options to match random options size (usually 2 or more)
       return copy;
     });
   };
@@ -249,8 +261,6 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
       }
 
       // 2. Synchronize steps and options
-      // To prevent orphaned steps, we can delete the existing steps and options and re-insert them,
-      // or do upserts. Since it's a dialog tree of a few steps, deleting and re-inserting is very robust!
       const { error: deleteErr } = await supabase
         .from('chat_steps')
         .delete()
@@ -306,28 +316,204 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
     }
   };
 
+  // --- Tree Drawing Lines logic ---
+  const updatePaths = useCallback(() => {
+    const boardEl = boardContentRef.current;
+    if (!boardEl) return;
+    const boardRect = boardEl.getBoundingClientRect();
+
+    const newPaths: any[] = [];
+
+    // Find all elements with data-port-source
+    const sourceEls = boardEl.querySelectorAll('[data-port-source]');
+    sourceEls.forEach(srcEl => {
+      const sourceKey = srcEl.getAttribute('data-port-source') || '';
+      const targetKey = srcEl.getAttribute('data-port-target-key') || '';
+
+      if (!targetKey) return;
+
+      const targetEl = boardEl.querySelector(`[data-port-target="${targetKey}"]`);
+      if (targetEl) {
+        const srcRect = srcEl.getBoundingClientRect();
+        const tgtRect = targetEl.getBoundingClientRect();
+
+        // Calculate positions relative to the board content
+        const startX = srcRect.right - boardRect.left;
+        const startY = srcRect.top + srcRect.height / 2 - boardRect.top;
+
+        const endX = tgtRect.left - boardRect.left;
+        const endY = tgtRect.top + tgtRect.height / 2 - boardRect.top;
+
+        // Draw horizontal cubic bezier curve
+        const controlOffset = Math.max(30, Math.abs(endX - startX) * 0.35);
+        const d = `M ${startX} ${startY} C ${startX + controlOffset} ${startY}, ${endX - controlOffset} ${endY}, ${endX} ${endY}`;
+
+        const isCorrect = srcEl.getAttribute('data-is-correct') === 'true';
+
+        newPaths.push({
+          d,
+          isCorrect,
+          key: `${sourceKey}->${targetKey}`
+        });
+      }
+    });
+
+    setPaths(newPaths);
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && viewMode === 'tree') {
+      const timer = setTimeout(() => {
+        updatePaths();
+      }, 150);
+
+      window.addEventListener('resize', updatePaths);
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener('resize', updatePaths);
+      };
+    }
+  }, [isOpen, viewMode, steps, selectedNodeKey, updatePaths]);
+
   if (!isOpen) return null;
+
+  // Sorting keys so 'start' is always first
+  const sortedStepKeys = Object.keys(steps).sort((a, b) => {
+    if (a === 'start') return -1;
+    if (b === 'start') return 1;
+    return a.localeCompare(b);
+  });
 
   // Available nodes for routing selects
   const availableNodes = ['END', 'END_VISITA', ...Object.keys(steps)];
 
+  // BFS depth calculation for columns levels mapping
+  const computeColumns = () => {
+    const levels: string[][] = [];
+    const visited = new Set<string>();
+    const queue: { key: string; level: number }[] = [{ key: 'start', level: 0 }];
+
+    while (queue.length > 0) {
+      const { key, level } = queue.shift()!;
+      if (key === 'END' || key === 'END_VISITA') continue;
+
+      if (visited.has(key)) continue;
+      if (!steps[key]) continue;
+      visited.add(key);
+
+      if (!levels[level]) levels[level] = [];
+      if (!levels[level].includes(key)) {
+        levels[level].push(key);
+      }
+
+      const step = steps[key];
+      step.options.forEach(opt => {
+        const next = opt.next_step_key;
+        if (next && next !== 'END' && next !== 'END_VISITA') {
+          queue.push({ key: next, level: level + 1 });
+        }
+      });
+    }
+
+    // Add disconnected steps to level 1
+    const disconnected: string[] = [];
+    Object.keys(steps).forEach(key => {
+      if (!visited.has(key)) {
+        disconnected.push(key);
+      }
+    });
+
+    if (disconnected.length > 0) {
+      if (!levels[1]) levels[1] = [];
+      disconnected.forEach(k => {
+        if (!levels[1].includes(k)) levels[1].push(k);
+      });
+    }
+
+    const activeLevels = levels.filter(lvl => lvl && lvl.length > 0);
+    // Append terminal nodes as the final column
+    activeLevels.push(['END', 'END_VISITA']);
+    return activeLevels;
+  };
+
+  const treeColumns = computeColumns();
+
+  // Selected node details helper
+  const editingNode = steps[selectedNodeKey] || steps.start || {
+    step_key: 'start',
+    client_message: '',
+    is_system_action: false,
+    system_message: '',
+    options: [
+      { option_text: '', points: 1, next_step_key: 'END' },
+      { option_text: '', points: 0, next_step_key: 'END' }
+    ]
+  };
+
+  const editingOpt1 = editingNode.options[0] || { option_text: '', points: 1, next_step_key: 'END' };
+  const editingOpt2 = editingNode.options[1] || { option_text: '', points: 0, next_step_key: 'END' };
+
   return (
     <div className="admin-modal-overlay">
-      <div className="admin-modal-content large">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid #eee', paddingBottom: '10px' }}>
-          <h2 style={{ margin: 0, fontSize: '1.25rem' }}>
+      <div className="admin-modal-content large" style={{ display: 'flex', flexDirection: 'column', maxHeight: '95vh', width: '95%', maxWidth: '1280px', padding: '24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '1px solid #eee', paddingBottom: '12px' }}>
+          <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
             {scenario ? `Editar Cenário: ${scenario.id}` : 'Novo Cenário de Atendimento'}
           </h2>
-          <button className="icon-btn" onClick={onClose} disabled={isSaving}>
-            <X size={20} />
-          </button>
+          
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <div style={{ display: 'flex', border: '1px solid #cbd5e1', borderRadius: '6px', overflow: 'hidden' }}>
+              <button
+                type="button"
+                onClick={() => setViewMode('tree')}
+                className={`toggle-btn ${viewMode === 'tree' ? 'active' : ''}`}
+                style={{
+                  padding: '6px 12px',
+                  border: 'none',
+                  background: viewMode === 'tree' ? 'var(--admin-sidebar-bg)' : '#fff',
+                  color: viewMode === 'tree' ? '#fff' : 'var(--text-primary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <Eye size={13} /> Árvore
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`toggle-btn ${viewMode === 'list' ? 'active' : ''}`}
+                style={{
+                  padding: '6px 12px',
+                  border: 'none',
+                  background: viewMode === 'list' ? 'var(--admin-sidebar-bg)' : '#fff',
+                  color: viewMode === 'list' ? '#fff' : 'var(--text-primary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <List size={13} /> Lista
+              </button>
+            </div>
+            
+            <button className="icon-btn" onClick={onClose} disabled={isSaving} style={{ color: 'var(--text-secondary)' }}>
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSaveScenario} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+        <form onSubmit={handleSaveScenario} style={{ display: 'flex', flexDirection: 'column', gap: '15px', flex: 1, overflow: 'hidden' }}>
           {/* Metadata Section */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', background: '#f8fafc', padding: '15px', borderRadius: '8px' }}>
-            <div className="form-group">
-              <label>ID do Cenário (Único)</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', flexShrink: 0 }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>ID do Cenário (Único)</label>
               <input 
                 type="text" 
                 placeholder="ex: los_facil_1"
@@ -335,28 +521,31 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
                 onChange={(e) => setId(e.target.value)}
                 disabled={!!scenario || isSaving}
                 required
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               />
             </div>
 
-            <div className="form-group">
-              <label>Título Descritivo</label>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>Título Descritivo</label>
               <input 
                 type="text" 
-                placeholder="ex: Cliente irritado sem sinal"
+                placeholder="ex: Sem sinal LOS vermelho"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 disabled={isSaving}
                 required
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               />
             </div>
 
-            <div className="form-group">
-              <label>Categoria</label>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>Categoria</label>
               <select 
                 value={categoryName}
                 onChange={(e) => setCategoryName(e.target.value)}
                 disabled={isSaving}
                 required
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               >
                 {categories.map((c, i) => (
                   <option key={i} value={c.name}>{c.name}</option>
@@ -364,12 +553,13 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
               </select>
             </div>
 
-            <div className="form-group">
-              <label>Dificuldade</label>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>Dificuldade</label>
               <select 
                 value={nivel}
                 onChange={(e) => setNivel(Number(e.target.value) as 1|2|3)}
                 disabled={isSaving}
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               >
                 <option value={1}>Fácil</option>
                 <option value={2}>Médio</option>
@@ -377,232 +567,649 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
               </select>
             </div>
 
-            <div className="form-group">
-              <label>Nome do Cliente Fictício</label>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>Nome do Cliente</label>
               <input 
                 type="text" 
-                placeholder="ex: Nome do Cliente"
+                placeholder="ex: Mariana Santos"
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
                 disabled={isSaving}
                 required
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               />
             </div>
 
-            <div className="form-group">
-              <label>Cor de Avatar (Hex sem #) ou URL</label>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11px', fontWeight: 600 }}>Avatar Cor ou URL</label>
               <input 
                 type="text" 
-                placeholder="ex: E53935 ou URL completa"
+                placeholder="ex: E53935 ou URL"
                 value={clientAvatar}
                 onChange={(e) => setClientAvatar(e.target.value)}
                 disabled={isSaving}
+                style={{ padding: '6px 10px', fontSize: '13px' }}
               />
             </div>
           </div>
 
-          {/* Dialogue Nodes Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', borderBottom: '1px solid #eee', paddingBottom: '8px' }}>
-            <h3 style={{ fontSize: '15px', fontWeight: '700' }}>Árvore de Decisão (Nós do Chat)</h3>
-            <button 
-              type="button" 
-              onClick={handleAddStep} 
-              className="primary-btn small"
-              disabled={isSaving}
-            >
-              <Plus size={14} /> Novo Nó
-            </button>
-          </div>
+          {/* Dialogue Nodes Section */}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            
+            {viewMode === 'list' ? (
+              // ==========================================
+              // 1. CLASSIC LIST VIEW (with sorted keys)
+              // ==========================================
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', flex: 1, overflowY: 'auto' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #eee', paddingBottom: '8px', flexShrink: 0 }}>
+                  <h3 style={{ fontSize: '14px', fontWeight: '700', margin: 0 }}>Árvore de Decisão (Nós do Chat)</h3>
+                  <button 
+                    type="button" 
+                    onClick={handleAddStep} 
+                    className="primary-btn small"
+                    disabled={isSaving}
+                  >
+                    <Plus size={14} /> Novo Nó
+                  </button>
+                </div>
 
-          {/* Dialogue Nodes List */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', maxHeight: '45vh', overflowY: 'auto', paddingRight: '5px' }}>
-            {Object.keys(steps).map(stepKey => {
-              const step = steps[stepKey];
-              const opt1 = step.options[0] || { option_text: '', points: 1, next_step_key: 'END' };
-              const opt2 = step.options[1] || { option_text: '', points: 0, next_step_key: 'END' };
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', paddingRight: '5px' }}>
+                  {sortedStepKeys.map(stepKey => {
+                    const step = steps[stepKey];
+                    const opt1 = step.options[0] || { option_text: '', points: 1, next_step_key: 'END' };
+                    const opt2 = step.options[1] || { option_text: '', points: 0, next_step_key: 'END' };
 
-              return (
-                <div key={stepKey} className="step-block">
-                  <div className="step-block-header">
-                    <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>Nó ID: <code>{stepKey}</code></span>
-                    
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                      <label style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer', margin: 0 }}>
-                        <input 
-                          type="checkbox"
-                          checked={step.is_system_action}
-                          onChange={(e) => handleUpdateStepField(stepKey, 'is_system_action', e.target.checked)}
-                          disabled={isSaving}
-                        />
-                        Ação automática?
-                      </label>
-                      {stepKey !== 'start' && (
-                        <button 
-                          type="button" 
-                          onClick={() => handleDeleteStep(stepKey)} 
-                          className="danger-btn small"
-                          style={{ padding: '4px' }}
-                          disabled={isSaving}
-                        >
-                          <Trash size={12} />
-                        </button>
-                      )}
-                    </div>
+                    return (
+                      <div key={stepKey} className="step-block" style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '15px', background: '#f8fafc' }}>
+                        <div className="step-block-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                          <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>Nó ID: <code>{stepKey}</code></span>
+                          
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                            <label style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer', margin: 0 }}>
+                              <input 
+                                type="checkbox"
+                                checked={step.is_system_action}
+                                onChange={(e) => handleUpdateStepField(stepKey, 'is_system_action', e.target.checked)}
+                                disabled={isSaving}
+                              />
+                              Ação automática?
+                            </label>
+                            {stepKey !== 'start' && (
+                              <button 
+                                type="button" 
+                                onClick={() => handleDeleteStep(stepKey)} 
+                                className="danger-btn small"
+                                style={{ padding: '4px' }}
+                                disabled={isSaving}
+                              >
+                                <Trash size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {!step.is_system_action ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div className="form-group">
+                              <label>Mensagem do Cliente (Aparece na tela de chat)</label>
+                              <textarea 
+                                rows={2} 
+                                value={step.client_message}
+                                onChange={(e) => handleUpdateStepField(stepKey, 'client_message', e.target.value)}
+                                placeholder="Olá, preciso de ajuda com..."
+                                disabled={isSaving}
+                                required
+                              />
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                              {/* Option 1 */}
+                              <div style={{ background: '#fff', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                                <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 1</div>
+                                <input 
+                                  type="text" 
+                                  placeholder="Texto exibido para o operador escolher"
+                                  value={opt1.option_text}
+                                  onChange={(e) => handleUpdateOptionField(stepKey, 0, 'option_text', e.target.value)}
+                                  style={{ width: '100%', marginBottom: '10px' }}
+                                  disabled={isSaving}
+                                  required
+                                />
+                                <div className="form-row" style={{ display: 'flex', gap: '10px' }}>
+                                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                                    <label style={{ fontSize: '10px' }}>Pontos (1: correto, 0: incorreto)</label>
+                                    <input 
+                                      type="number"
+                                      min={0}
+                                      max={1}
+                                      value={opt1.points}
+                                      onChange={(e) => handleUpdateOptionField(stepKey, 0, 'points', Number(e.target.value))}
+                                      disabled={isSaving}
+                                    />
+                                  </div>
+                                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                                    <label style={{ fontSize: '10px' }}>Próximo Nó</label>
+                                    <select 
+                                      value={opt1.next_step_key}
+                                      onChange={(e) => handleUpdateOptionField(stepKey, 0, 'next_step_key', e.target.value)}
+                                      disabled={isSaving}
+                                    >
+                                      {availableNodes.map((node, i) => (
+                                        <option key={i} value={node}>
+                                          {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Option 2 */}
+                              <div style={{ background: '#fff', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                                <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 2</div>
+                                <input 
+                                  type="text" 
+                                  placeholder="Texto exibido para o operador escolher"
+                                  value={opt2.option_text}
+                                  onChange={(e) => handleUpdateOptionField(stepKey, 1, 'option_text', e.target.value)}
+                                  style={{ width: '100%', marginBottom: '10px' }}
+                                  disabled={isSaving}
+                                  required
+                                />
+                                <div className="form-row" style={{ display: 'flex', gap: '10px' }}>
+                                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                                    <label style={{ fontSize: '10px' }}>Pontos (1: correto, 0: incorreto)</label>
+                                    <input 
+                                      type="number"
+                                      min={0}
+                                      max={1}
+                                      value={opt2.points}
+                                      onChange={(e) => handleUpdateOptionField(stepKey, 1, 'points', Number(e.target.value))}
+                                      disabled={isSaving}
+                                    />
+                                  </div>
+                                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                                    <label style={{ fontSize: '10px' }}>Próximo Nó</label>
+                                    <select 
+                                      value={opt2.next_step_key}
+                                      onChange={(e) => handleUpdateOptionField(stepKey, 1, 'next_step_key', e.target.value)}
+                                      disabled={isSaving}
+                                    >
+                                      {availableNodes.map((node, i) => (
+                                        <option key={i} value={node}>
+                                          {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div className="form-group">
+                              <label>Mensagem de Sistema (Comando remoto simulado)</label>
+                              <input 
+                                type="text" 
+                                placeholder="ex: Sistema: Reiniciando sinal do roteador..."
+                                value={step.system_message}
+                                onChange={(e) => handleUpdateStepField(stepKey, 'system_message', e.target.value)}
+                                disabled={isSaving}
+                                required
+                              />
+                            </div>
+
+                            <div style={{ background: '#fff', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                              <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Resposta do Cliente & Próximo Nó</div>
+                              <div className="form-row" style={{ display: 'flex', gap: '10px' }}>
+                                <div className="form-group" style={{ flex: 2, margin: 0 }}>
+                                  <label style={{ fontSize: '10px' }}>Texto da resposta automática do cliente</label>
+                                  <input 
+                                    type="text" 
+                                    placeholder="ex: Legal, a luz do roteador piscou!"
+                                    value={opt1.option_text}
+                                    onChange={(e) => handleUpdateOptionField(stepKey, 0, 'option_text', e.target.value)}
+                                    disabled={isSaving}
+                                    required
+                                  />
+                                </div>
+                                <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                                  <label style={{ fontSize: '10px' }}>Próximo Nó</label>
+                                  <select 
+                                    value={opt1.next_step_key}
+                                    onChange={(e) => handleUpdateOptionField(stepKey, 0, 'next_step_key', e.target.value)}
+                                    disabled={isSaving}
+                                  >
+                                    {availableNodes.map((node, i) => (
+                                      <option key={i} value={node}>
+                                        {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              // ==========================================
+              // 2. DYNAMIC DECISION TREE VIEW (Visual Board & Editor Split)
+              // ==========================================
+              <div style={{ display: 'flex', gap: '20px', flex: 1, overflow: 'hidden' }} className="tree-split-layout">
+                {/* Left Board Canvas */}
+                <div 
+                  className="tree-board" 
+                  ref={boardRef}
+                  style={{
+                    flex: 1,
+                    overflow: 'auto',
+                    backgroundColor: '#f1f5f9',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    position: 'relative',
+                    minHeight: '400px'
+                  }}
+                >
+                  <div style={{ position: 'absolute', top: '15px', left: '15px', zIndex: 10 }}>
+                    <button 
+                      type="button" 
+                      onClick={handleAddStep} 
+                      className="primary-btn small"
+                      disabled={isSaving}
+                      style={{ padding: '6px 12px', fontSize: '12px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}
+                    >
+                      <Plus size={14} /> Novo Nó
+                    </button>
                   </div>
 
-                  {!step.is_system_action ? (
-                    // Regular dialogue node (Client talks, Operator chooses response)
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <div className="form-group">
-                        <label>Mensagem do Cliente (Aparece na tela de chat)</label>
-                        <textarea 
-                          rows={2} 
-                          value={step.client_message}
-                          onChange={(e) => handleUpdateStepField(stepKey, 'client_message', e.target.value)}
-                          placeholder="Olá, preciso de ajuda com..."
-                          disabled={isSaving}
-                          required
+                  <div 
+                    id="tree-board-content" 
+                    ref={boardContentRef}
+                    style={{
+                      display: 'flex',
+                      gap: '80px',
+                      padding: '50px 40px',
+                      width: 'max-content',
+                      height: 'max-content',
+                      minHeight: '100%',
+                      position: 'relative',
+                      alignItems: 'center'
+                    }}
+                  >
+                    {/* SVG Connector Lines */}
+                    <svg 
+                      className="tree-svg-connections"
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: '100%',
+                        pointerEvents: 'none',
+                        zIndex: 1
+                      }}
+                    >
+                      {paths.map(p => (
+                        <path
+                          key={p.key}
+                          d={p.d}
+                          fill="none"
+                          stroke={p.isCorrect ? '#2ecc71' : '#94a3b8'}
+                          strokeWidth={2}
+                          markerEnd="url(#arrow)"
                         />
-                      </div>
+                      ))}
+                      <defs>
+                        <marker
+                          id="arrow"
+                          viewBox="0 0 10 10"
+                          refX="6"
+                          refY="5"
+                          markerWidth="6"
+                          markerHeight="6"
+                          orient="auto-start-reverse"
+                        >
+                          <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+                        </marker>
+                      </defs>
+                    </svg>
 
-                      {/* Option 1 */}
-                      <div style={{ background: '#fff', padding: '15px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 1</div>
-                        <input 
-                          type="text" 
-                          placeholder="Texto exibido para o operador escolher"
-                          value={opt1.option_text}
-                          onChange={(e) => handleUpdateOptionField(stepKey, 0, 'option_text', e.target.value)}
-                          style={{ width: '100%', marginBottom: '10px' }}
-                          disabled={isSaving}
-                          required
-                        />
-                        <div className="form-row">
-                          <div className="form-group">
-                            <label>Pontos (1 se correto, 0 se incorreto)</label>
-                            <input 
-                              type="number"
-                              min={0}
-                              max={1}
-                              value={opt1.points}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 0, 'points', Number(e.target.value))}
-                              disabled={isSaving}
-                            />
-                          </div>
-                          <div className="form-group">
-                            <label>Próximo Nó</label>
-                            <select 
-                              value={opt1.next_step_key}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 0, 'next_step_key', e.target.value)}
-                              disabled={isSaving}
-                            >
-                              {availableNodes.map((node, i) => (
-                                <option key={i} value={node}>
-                                  {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                    {/* Columns layout by depth levels */}
+                    {treeColumns.map((levelKeys, colIdx) => (
+                      <div 
+                        key={colIdx} 
+                        className="tree-column"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '24px',
+                          zIndex: 2,
+                          width: '260px'
+                        }}
+                      >
+                        <div style={{ textAlign: 'center', fontSize: '11px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', marginBottom: '-8px' }}>
+                          {colIdx === treeColumns.length - 1 ? 'Conclusões' : `Nível ${colIdx + 1}`}
                         </div>
-                      </div>
 
-                      {/* Option 2 */}
-                      <div style={{ background: '#fff', padding: '15px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 2</div>
-                        <input 
-                          type="text" 
-                          placeholder="Texto exibido para o operador escolher"
-                          value={opt2.option_text}
-                          onChange={(e) => handleUpdateOptionField(stepKey, 1, 'option_text', e.target.value)}
-                          style={{ width: '100%', marginBottom: '10px' }}
-                          disabled={isSaving}
-                          required
-                        />
-                        <div className="form-row">
-                          <div className="form-group">
-                            <label>Pontos (1 se correto, 0 se incorreto)</label>
-                            <input 
-                              type="number"
-                              min={0}
-                              max={1}
-                              value={opt2.points}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 1, 'points', Number(e.target.value))}
-                              disabled={isSaving}
-                            />
-                          </div>
-                          <div className="form-group">
-                            <label>Próximo Nó</label>
-                            <select 
-                              value={opt2.next_step_key}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 1, 'next_step_key', e.target.value)}
-                              disabled={isSaving}
+                        {levelKeys.map(nodeKey => {
+                          if (nodeKey === 'END') {
+                            return (
+                              <div 
+                                key={nodeKey} 
+                                className="tree-node-card terminal end"
+                                data-port-target="END"
+                                style={{
+                                  background: '#f0fdf4',
+                                  border: '2px dashed #2ecc71',
+                                  borderRadius: '8px',
+                                  padding: '12px 16px',
+                                  textAlign: 'center',
+                                  color: '#15803d',
+                                  boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
+                                }}
+                              >
+                                <div style={{ fontWeight: '700', fontSize: '12.5px' }}>FIM (Sucesso)</div>
+                                <span style={{ fontSize: '10px', opacity: 0.8 }}>Conclusão normal</span>
+                              </div>
+                            );
+                          }
+
+                          if (nodeKey === 'END_VISITA') {
+                            return (
+                              <div 
+                                key={nodeKey} 
+                                className="tree-node-card terminal end-visita"
+                                data-port-target="END_VISITA"
+                                style={{
+                                  background: '#fffbeb',
+                                  border: '2px dashed #f39c12',
+                                  borderRadius: '8px',
+                                  padding: '12px 16px',
+                                  textAlign: 'center',
+                                  color: '#b45309',
+                                  boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
+                                }}
+                              >
+                                <div style={{ fontWeight: '700', fontSize: '12.5px' }}>FIM (Visita)</div>
+                                <span style={{ fontSize: '10px', opacity: 0.8 }}>Taxa e agendamento</span>
+                              </div>
+                            );
+                          }
+
+                          const step = steps[nodeKey];
+                          if (!step) return null;
+                          const isSelected = selectedNodeKey === nodeKey;
+
+                          return (
+                            <div 
+                              key={nodeKey} 
+                              onClick={() => setSelectedNodeKey(nodeKey)}
+                              className={`tree-node-card ${isSelected ? 'selected' : ''}`}
+                              data-port-target={nodeKey}
+                              id={`node-card-${nodeKey}`}
+                              style={{
+                                background: 'white',
+                                border: isSelected ? '2px solid var(--brand-red)' : '2px solid #cbd5e1',
+                                borderRadius: '8px',
+                                padding: '14px',
+                                cursor: 'pointer',
+                                transition: 'all 0.2s ease',
+                                boxShadow: isSelected 
+                                  ? '0 0 0 3px rgba(209, 11, 23, 0.15), 0 4px 6px -1px rgba(0,0,0,0.05)'
+                                  : '0 4px 6px -1px rgba(0,0,0,0.05)'
+                              }}
                             >
-                              {availableNodes.map((node, i) => (
-                                <option key={i} value={node}>
-                                  {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                      </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                                <span style={{ fontSize: '11px', fontWeight: '700', color: isSelected ? 'var(--brand-red)' : '#64748b' }}>
+                                  ID: <code>{nodeKey}</code>
+                                </span>
+                                {step.is_system_action && (
+                                  <span style={{ fontSize: '8.5px', backgroundColor: '#e2e8f0', color: '#475569', padding: '1px 4px', borderRadius: '4px', fontWeight: '700' }}>
+                                    AUTO
+                                  </span>
+                                )}
+                              </div>
 
+                              <div style={{ fontSize: '12px', color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '10px', fontWeight: 500 }}>
+                                {step.is_system_action ? (step.system_message || '(Sem instrução)') : (step.client_message || '(Mensagem vazia)')}
+                              </div>
+
+                              {/* Connections Ports */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '10.5px', borderTop: '1px solid #f1f5f9', paddingTop: '8px' }}>
+                                {step.options.map((opt, oIdx) => (
+                                  <div 
+                                    key={oIdx}
+                                    data-port-source={`${nodeKey}-${oIdx}`}
+                                    data-port-target-key={opt.next_step_key}
+                                    data-is-correct={opt.points > 0 ? 'true' : 'false'}
+                                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#64748b' }}
+                                  >
+                                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>
+                                      {oIdx + 1}. {opt.option_text || '(vazio)'}
+                                    </span>
+                                    <span style={{ fontSize: '9px', backgroundColor: '#f1f5f9', padding: '1px 3px', borderRadius: '3px', fontWeight: 600, color: '#475569', border: '1px solid #e2e8f0', marginLeft: '6px' }}>
+                                      ➔ {opt.next_step_key === 'END' ? 'FIM' : opt.next_step_key === 'END_VISITA' ? 'VISITA' : opt.next_step_key}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Right Form Editor Panel */}
+                <div 
+                  className="tree-editor-panel"
+                  style={{
+                    width: '380px',
+                    flexShrink: 0,
+                    borderLeft: '1px solid #e2e8f0',
+                    paddingLeft: '20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflowY: 'auto',
+                    height: '100%'
+                  }}
+                >
+                  <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '10px', marginBottom: '15px' }}>
+                    <h3 style={{ fontSize: '14px', fontWeight: '700', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      Editar Nó: <span style={{ color: 'var(--brand-red)', fontFamily: 'monospace' }}>{selectedNodeKey}</span>
+                    </h3>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <label style={{ fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', margin: 0, fontWeight: 600 }}>
+                        <input 
+                          type="checkbox"
+                          checked={editingNode.is_system_action}
+                          onChange={(e) => handleUpdateStepField(selectedNodeKey, 'is_system_action', e.target.checked)}
+                          disabled={isSaving}
+                        />
+                        Ação automática do sistema?
+                      </label>
                     </div>
-                  ) : (
-                    // System simulated action node
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <div className="form-group">
-                        <label>Mensagem de Sistema (Simula o operador enviando comando remoto)</label>
-                        <input 
-                          type="text" 
-                          placeholder="ex: Sistema: Reiniciando sinal do roteador..."
-                          value={step.system_message}
-                          onChange={(e) => handleUpdateStepField(stepKey, 'system_message', e.target.value)}
-                          disabled={isSaving}
-                          required
-                        />
-                      </div>
 
-                      <div style={{ background: '#fff', padding: '15px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontWeight: '700', fontSize: '12px', marginBottom: '8px', color: '#1e293b' }}>Resposta do Cliente & Próximo Nó</div>
-                        <div className="form-row">
-                          <div className="form-group" style={{ flex: 2 }}>
-                            <label>Texto da resposta automática do cliente</label>
-                            <input 
-                              type="text" 
-                              placeholder="ex: Legal, a luz do roteador piscou!"
-                              value={opt1.option_text}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 0, 'option_text', e.target.value)}
-                              disabled={isSaving}
-                              required
-                            />
+                    {!editingNode.is_system_action ? (
+                      // Regular node inputs
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                        <div className="form-group" style={{ margin: 0 }}>
+                          <label style={{ fontSize: '11px', fontWeight: 600 }}>Mensagem do Cliente (Exibido no Chat)</label>
+                          <textarea 
+                            rows={3} 
+                            value={editingNode.client_message}
+                            onChange={(e) => handleUpdateStepField(selectedNodeKey, 'client_message', e.target.value)}
+                            placeholder="Olá, preciso de ajuda com..."
+                            disabled={isSaving}
+                            required
+                          />
+                        </div>
+
+                        {/* Option 1 */}
+                        <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          <div style={{ fontWeight: '700', fontSize: '11.5px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 1</div>
+                          <input 
+                            type="text" 
+                            placeholder="Texto exibido para o operador escolher"
+                            value={editingOpt1.option_text}
+                            onChange={(e) => handleUpdateOptionField(selectedNodeKey, 0, 'option_text', e.target.value)}
+                            style={{ width: '100%', marginBottom: '10px', padding: '6px 10px', fontSize: '13px' }}
+                            disabled={isSaving}
+                            required
+                          />
+                          <div style={{ display: 'flex', gap: '10px' }}>
+                            <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                              <label style={{ fontSize: '10px', fontWeight: 600 }}>Pontos (0 ou 1)</label>
+                              <input 
+                                type="number"
+                                min={0}
+                                max={1}
+                                value={editingOpt1.points}
+                                onChange={(e) => handleUpdateOptionField(selectedNodeKey, 0, 'points', Number(e.target.value))}
+                                disabled={isSaving}
+                                style={{ padding: '6px 10px', fontSize: '13px' }}
+                              />
+                            </div>
+                            <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                              <label style={{ fontSize: '10px', fontWeight: 600 }}>Próximo Nó</label>
+                              <select 
+                                value={editingOpt1.next_step_key}
+                                onChange={(e) => handleUpdateOptionField(selectedNodeKey, 0, 'next_step_key', e.target.value)}
+                                disabled={isSaving}
+                                style={{ padding: '6px 10px', fontSize: '13px' }}
+                              >
+                                {availableNodes.map((node, i) => (
+                                  <option key={i} value={node}>
+                                    {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita)' : node}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
                           </div>
-                          <div className="form-group" style={{ flex: 1 }}>
-                            <label>Próximo Nó</label>
+                        </div>
+
+                        {/* Option 2 */}
+                        <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          <div style={{ fontWeight: '700', fontSize: '11.5px', marginBottom: '8px', color: '#1e293b' }}>Opção de Resposta 2</div>
+                          <input 
+                            type="text" 
+                            placeholder="Texto exibido para o operador escolher"
+                            value={editingOpt2.option_text}
+                            onChange={(e) => handleUpdateOptionField(selectedNodeKey, 1, 'option_text', e.target.value)}
+                            style={{ width: '100%', marginBottom: '10px', padding: '6px 10px', fontSize: '13px' }}
+                            disabled={isSaving}
+                            required
+                          />
+                          <div style={{ display: 'flex', gap: '10px' }}>
+                            <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                              <label style={{ fontSize: '10px', fontWeight: 600 }}>Pontos (0 ou 1)</label>
+                              <input 
+                                type="number"
+                                min={0}
+                                max={1}
+                                value={editingOpt2.points}
+                                onChange={(e) => handleUpdateOptionField(selectedNodeKey, 1, 'points', Number(e.target.value))}
+                                disabled={isSaving}
+                                style={{ padding: '6px 10px', fontSize: '13px' }}
+                              />
+                            </div>
+                            <div className="form-group" style={{ flex: 1, margin: 0 }}>
+                              <label style={{ fontSize: '10px', fontWeight: 600 }}>Próximo Nó</label>
+                              <select 
+                                value={editingOpt2.next_step_key}
+                                onChange={(e) => handleUpdateOptionField(selectedNodeKey, 1, 'next_step_key', e.target.value)}
+                                disabled={isSaving}
+                                style={{ padding: '6px 10px', fontSize: '13px' }}
+                              >
+                                {availableNodes.map((node, i) => (
+                                  <option key={i} value={node}>
+                                    {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita)' : node}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      // System action inputs
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                        <div className="form-group" style={{ margin: 0 }}>
+                          <label style={{ fontSize: '11px', fontWeight: 600 }}>Mensagem de Sistema (Ação do Operador)</label>
+                          <input 
+                            type="text" 
+                            placeholder="ex: Sistema: Reiniciando sinal do roteador..."
+                            value={editingNode.system_message}
+                            onChange={(e) => handleUpdateStepField(selectedNodeKey, 'system_message', e.target.value)}
+                            disabled={isSaving}
+                            required
+                            style={{ padding: '6px 10px', fontSize: '13px' }}
+                          />
+                        </div>
+
+                        <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          <div style={{ fontWeight: '700', fontSize: '11.5px', marginBottom: '8px', color: '#1e293b' }}>Resposta Automática do Cliente</div>
+                          <input 
+                            type="text" 
+                            placeholder="ex: Legal, a luz do roteador piscou!"
+                            value={editingOpt1.option_text}
+                            onChange={(e) => handleUpdateOptionField(selectedNodeKey, 0, 'option_text', e.target.value)}
+                            disabled={isSaving}
+                            required
+                            style={{ width: '100%', marginBottom: '10px', padding: '6px 10px', fontSize: '13px' }}
+                          />
+                          <div className="form-group" style={{ margin: 0 }}>
+                            <label style={{ fontSize: '10px', fontWeight: 600 }}>Próximo Nó</label>
                             <select 
-                              value={opt1.next_step_key}
-                              onChange={(e) => handleUpdateOptionField(stepKey, 0, 'next_step_key', e.target.value)}
+                              value={editingOpt1.next_step_key}
+                              onChange={(e) => handleUpdateOptionField(selectedNodeKey, 0, 'next_step_key', e.target.value)}
                               disabled={isSaving}
+                              style={{ padding: '6px 10px', fontSize: '13px' }}
                             >
                               {availableNodes.map((node, i) => (
                                 <option key={i} value={node}>
-                                  {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita Técnica)' : node}
+                                  {node === 'END' ? 'FIM (Sucesso)' : node === 'END_VISITA' ? 'FIM (Visita)' : node}
                                 </option>
                               ))}
                             </select>
                           </div>
                         </div>
                       </div>
+                    )}
+                  </div>
+
+                  {/* Danger delete button */}
+                  {selectedNodeKey !== 'start' && (
+                    <div style={{ marginTop: 'auto', borderTop: '1px solid #e2e8f0', paddingTop: '15px' }}>
+                      <button 
+                        type="button" 
+                        onClick={() => handleDeleteStep(selectedNodeKey)} 
+                        className="danger-btn"
+                        style={{ width: '100%', padding: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                        disabled={isSaving}
+                      >
+                        <Trash size={14} /> Excluir Nó de Diálogo
+                      </button>
                     </div>
                   )}
-
                 </div>
-              );
-            })}
+              </div>
+            )}
+
           </div>
 
           {/* Form Actions */}
-          <div className="modal-buttons" style={{ borderTop: '1px solid #eee', paddingTop: '15px', marginTop: '10px' }}>
+          <div className="modal-buttons" style={{ borderTop: '1px solid #eee', paddingTop: '15px', marginTop: '5px', flexShrink: 0 }}>
             <button 
               type="button" 
               className="secondary-btn" 
