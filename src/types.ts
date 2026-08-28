@@ -7,6 +7,9 @@ export interface Profile {
   data_nascimento: string | null; // format YYYY-MM-DD
   codigo_identificacao: string | null;
   codigo_alterado: boolean;
+  blocked?: boolean;
+  recovery_attempts?: number;
+  supervisor_id?: string | null;
   criado_em: string;
 }
 
@@ -16,6 +19,7 @@ export interface Category {
   practices: string[];
   steps: string[];
   suggestions: string[];
+  active: boolean;
   created_at: string;
 }
 
@@ -90,5 +94,38 @@ export interface EvaluationResult {
   passed: boolean;
   attempts: number;
   last_attempt: string;
+}
+
+export interface SimulationAttempt {
+  id: string;
+  user_id: string;
+  scenario_id: string;
+  accuracy: number;
+  tma: string;
+  passed: boolean;
+  score: number;
+  created_at: string;
+  chat_log: Array<{
+    text: string;
+    type: 'in' | 'out';
+    time: string;
+    stepKey?: string;
+    optionId?: string;
+  }>;
+}
+
+export interface EvaluationAttempt {
+  id: string;
+  user_id: string;
+  category_name: string;
+  score: number;
+  passed: boolean;
+  created_at: string;
+  answers: Array<{
+    question_text: string;
+    chosen_option: string;
+    correct_option: string;
+    is_correct: boolean;
+  }>;
 }
 

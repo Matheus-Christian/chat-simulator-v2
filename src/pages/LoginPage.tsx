@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { User, Calendar, Hash, HelpCircle, CheckCircle, AlertTriangle, Key, ArrowRight, Shield } from 'lucide-react';
+import { User, Calendar, HelpCircle, CheckCircle, AlertTriangle, Key, ArrowRight, Shield } from 'lucide-react';
 import logoImg from '../assets/logo.png';
 
 export const LoginPage: React.FC = () => {
@@ -20,9 +20,11 @@ export const LoginPage: React.FC = () => {
   // Recovery modal states
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
   const [recBirthdate, setRecBirthdate] = useState('');
-  const [recMatricula, setRecMatricula] = useState('');
+  const [recEmail, setRecEmail] = useState('');
+  const [recNewPassword, setRecNewPassword] = useState('');
+  const [recConfirmNewPassword, setRecConfirmNewPassword] = useState('');
   const [recError, setRecError] = useState('');
-  const [recSuccess, setRecSuccess] = useState<any>(null); // { email, id }
+  const [recSuccess, setRecSuccess] = useState<boolean>(false);
   const [isRecovering, setIsRecovering] = useState(false);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -54,31 +56,42 @@ export const LoginPage: React.FC = () => {
   const handleRecoverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecError('');
-    setRecSuccess(null);
-    setIsRecovering(true);
+    setRecSuccess(false);
 
-    if (!recBirthdate || !recMatricula.trim()) {
+    if (!recEmail.trim() || !recBirthdate || !recNewPassword || !recConfirmNewPassword) {
       setRecError('Preencha todos os campos.');
-      setIsRecovering(false);
       return;
     }
 
+    if (recNewPassword.length < 6) {
+      setRecError('A nova senha deve ter no mínimo 6 caracteres.');
+      return;
+    }
+
+    if (recNewPassword !== recConfirmNewPassword) {
+      setRecError('As senhas não coincidem.');
+      return;
+    }
+
+    setIsRecovering(true);
+
     try {
-      const { data, error } = await supabase.rpc('recover_collaborator_code', {
+      const { data, error } = await supabase.rpc('verify_and_reset_password', {
+        p_email: recEmail.trim(),
         p_nascimento: recBirthdate,
-        p_matricula: recMatricula.trim()
+        p_new_password: recNewPassword
       });
 
       if (error) throw error;
 
       if (!data || !data.ok) {
-        setRecError('Dados não encontrados. Verifique a data de nascimento e matrícula.');
+        setRecError(data.error || 'Dados incorretos.');
       } else {
-        setRecSuccess(data);
+        setRecSuccess(true);
       }
     } catch (err: any) {
       console.error(err);
-      setRecError('Erro ao conectar. Tente novamente.');
+      setRecError(err.message || 'Erro ao conectar. Tente novamente.');
     } finally {
       setIsRecovering(false);
     }
@@ -87,9 +100,11 @@ export const LoginPage: React.FC = () => {
   const closeRecoveryModal = () => {
     setIsRecoveryOpen(false);
     setRecBirthdate('');
-    setRecMatricula('');
+    setRecEmail('');
+    setRecNewPassword('');
+    setRecConfirmNewPassword('');
     setRecError('');
-    setRecSuccess(null);
+    setRecSuccess(false);
   };
 
   return (
@@ -204,7 +219,7 @@ export const LoginPage: React.FC = () => {
                       onClick={() => setIsRecoveryOpen(true)}
                       style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '12px', fontWeight: '500', textDecoration: 'underline' }}
                     >
-                      Esqueci minhas credenciais (Recuperar E-mail)
+                      Esqueci minha senha (Recuperar Senha)
                     </button>
                   </div>
                 </div>
@@ -290,14 +305,29 @@ export const LoginPage: React.FC = () => {
               <div className="auth-modal-icon">
                 <HelpCircle size={28} />
               </div>
-              <h2>Recuperar Acesso</h2>
-              <p>Valide seus dados pessoais para consultar seu código</p>
+              <h2>Recuperar Senha</h2>
+              <p>Preencha os dados e informe uma nova senha</p>
             </div>
             
             <div className="auth-modal-body">
               {!recSuccess ? (
-                // Form to look up user
+                // Form to look up user and change password
                 <form onSubmit={handleRecoverySubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div className="auth-form-group">
+                    <label htmlFor="rec-email">
+                      <User size={15} /> E-mail de Treinamento
+                    </label>
+                    <input 
+                      type="email" 
+                      id="rec-email"
+                      placeholder="Ex: colaborador@provedor.local"
+                      value={recEmail}
+                      onChange={(e) => setRecEmail(e.target.value)}
+                      style={{ padding: '10px 14px', border: '1.5px solid #dde1e7', borderRadius: '8px', outline: 'none' }}
+                      required
+                    />
+                  </div>
+
                   <div className="auth-form-group">
                     <label htmlFor="rec-nasc">
                       <Calendar size={15} /> Data de Nascimento
@@ -308,24 +338,57 @@ export const LoginPage: React.FC = () => {
                       value={recBirthdate}
                       onChange={(e) => setRecBirthdate(e.target.value)}
                       style={{ padding: '10px 14px', border: '1.5px solid #dde1e7', borderRadius: '8px', outline: 'none' }}
+                      required
                     />
                   </div>
 
                   <div className="auth-form-group">
-                    <label htmlFor="rec-matricula">
-                      <Hash size={15} /> Número de Matrícula
+                    <label htmlFor="rec-senha">
+                      <Key size={15} /> Nova Senha (mín. 6 chars)
                     </label>
                     <input 
-                      type="text" 
-                      id="rec-matricula"
-                      placeholder="Digite sua matrícula..."
-                      value={recMatricula}
-                      onChange={(e) => setRecMatricula(e.target.value)}
+                      type="password" 
+                      id="rec-senha"
+                      placeholder="Digite a nova senha..."
+                      value={recNewPassword}
+                      onChange={(e) => setRecNewPassword(e.target.value)}
                       style={{ padding: '10px 14px', border: '1.5px solid #dde1e7', borderRadius: '8px', outline: 'none' }}
+                      required
                     />
                   </div>
 
-                  {recError && <span className="id-code-error-msg" style={{ margin: '0' }}>{recError}</span>}
+                  <div className="auth-form-group">
+                    <label htmlFor="rec-conf-senha">
+                      <Key size={15} /> Confirmar Nova Senha
+                    </label>
+                    <input 
+                      type="password" 
+                      id="rec-conf-senha"
+                      placeholder="Confirme a nova senha..."
+                      value={recConfirmNewPassword}
+                      onChange={(e) => setRecConfirmNewPassword(e.target.value)}
+                      style={{ padding: '10px 14px', border: '1.5px solid #dde1e7', borderRadius: '8px', outline: 'none' }}
+                      required
+                    />
+                  </div>
+
+                  {recError && (
+                    <span 
+                      className="id-code-error-msg" 
+                      style={{ 
+                        margin: '0', 
+                        padding: '10px', 
+                        borderRadius: '6px', 
+                        background: '#fee2e2', 
+                        color: '#991b1b', 
+                        border: '1px solid #fca5a5',
+                        fontSize: '12px',
+                        lineHeight: '1.4'
+                      }}
+                    >
+                      {recError}
+                    </span>
+                  )}
 
                   <button 
                     type="submit" 
@@ -333,20 +396,19 @@ export const LoginPage: React.FC = () => {
                     style={{ marginTop: '10px' }}
                     disabled={isRecovering}
                   >
-                    {isRecovering ? 'Consultando...' : 'Recuperar E-mail'}
+                    {isRecovering ? 'Processando...' : 'Recuperar Senha'}
                   </button>
                 </form>
               ) : (
-                // Display results
+                // Display success
                 <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '15px' }}>
                   <div className="result-highlight" style={{ fontSize: '15px', color: '#1b5e20', background: '#e8f5e9', padding: '15px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <span style={{ fontWeight: '500' }}>Seu e-mail cadastrado é:</span>
-                    <strong style={{ fontSize: '18px', fontFamily: 'monospace', wordBreak: 'break-all' }}>{recSuccess.email}</strong>
+                    <span style={{ fontWeight: 'bold', fontSize: '16px' }}>Sucesso!</span>
+                    <span>Sua senha foi redefinida com sucesso.</span>
                   </div>
 
                   <div style={{ fontSize: '13px', color: 'var(--text-secondary)', padding: '10px', background: '#f8fafc', borderRadius: '6px', border: '1px solid var(--border-color)', textAlign: 'left', lineHeight: '1.4' }}>
-                    <AlertTriangle size={16} style={{ color: 'var(--brand-red)', display: 'inline', marginRight: '6px', verticalAlign: 'middle' }} />
-                    Caso tenha esquecido sua senha, solicite a redefinição diretamente ao seu <strong>Supervisor</strong> no painel administrativo.
+                    Você já pode utilizar seu e-mail de treinamento e a nova senha para iniciar o simulador.
                   </div>
 
                   <button 

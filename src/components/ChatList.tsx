@@ -25,6 +25,7 @@ interface ChatListProps {
   onDeleteCategory?: (catName: string) => void;
   onEditScenario?: (scen: Scenario) => void;
   onDeleteScenario?: (id: string) => void;
+  onToggleCategoryActive?: (cat: Category) => void;
 }
 
 export const ChatList: React.FC<ChatListProps> = ({
@@ -43,6 +44,7 @@ export const ChatList: React.FC<ChatListProps> = ({
   onDeleteCategory,
   onEditScenario,
   onDeleteScenario,
+  onToggleCategoryActive,
 }) => {
   // Collapsed state for each category
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -136,7 +138,23 @@ export const ChatList: React.FC<ChatListProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span>{cat.name} ({catScenarios.length})</span>
                 {editMode && user.role === 'admin' && (
-                  <div style={{ display: 'inline-flex', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+                  <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }} onClick={(e) => e.stopPropagation()}>
+                    <button 
+                      onClick={() => onToggleCategoryActive?.(cat)}
+                      title={cat.active !== false ? "Desativar Categoria (Colaboradores não veem)" : "Ativar Categoria (Colaboradores veem)"}
+                      style={{ 
+                        border: 'none', 
+                        background: 'none', 
+                        color: cat.active !== false ? '#16a34a' : '#d97706', 
+                        cursor: 'pointer', 
+                        fontSize: '11px', 
+                        fontWeight: 'bold', 
+                        padding: '2px', 
+                        outline: 'none' 
+                      }}
+                    >
+                      {cat.active !== false ? '● Ativo' : '○ Inativo'}
+                    </button>
                     <button 
                       onClick={() => onEditCategory?.(cat)}
                       title="Editar Categoria"

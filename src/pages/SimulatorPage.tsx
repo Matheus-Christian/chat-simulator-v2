@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { Sidebar } from '../components/Sidebar';
 import { ChatList } from '../components/ChatList';
+import { CollaboratorReportModal } from '../components/CollaboratorReportModal';
 import { ChatArea } from '../components/ChatArea';
 import { GuidancePopup } from '../components/GuidancePopup';
 import { ResultModal } from '../components/ResultModal';
@@ -72,10 +73,16 @@ export const SimulatorPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isGuidanceOpen, setIsGuidanceOpen] = useState(false);
   const [isResultOpen, setIsResultOpen] = useState(false);
+  const [collaboratorReportOpen, setCollaboratorReportOpen] = useState(false);
   
   // Mobile states
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+
+  const messagesRef = useRef<Message[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   // Refs for timers
   const tmaIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -202,33 +209,7 @@ export const SimulatorPage: React.FC = () => {
     return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // Sound and History metrics computed from results
-  const lastAccuracy = results.length > 0
-    ? Math.round(Number(results[results.length - 1].assertividade))
-    : 0;
 
-  const bestAccuracy = results.length > 0
-    ? Math.round(Math.max(...results.map(r => Number(r.assertividade))))
-    : 0;
-
-  const handleClearHistory = async () => {
-    if (!user) return;
-    if (window.confirm('Deseja realmente apagar todo o seu histórico de simulações do banco de dados?')) {
-      try {
-        const { error } = await supabase
-          .from('simulation_results')
-          .delete()
-          .eq('user_id', user.id);
-
-        if (error) throw error;
-        setResults([]);
-        alert('Histórico apagado com sucesso.');
-      } catch (err) {
-        console.error(err);
-        alert('Erro ao apagar histórico.');
-      }
-    }
-  };
 
   // Start Chat / Load scenario steps
   const handleSelectScenario = async (scen: Scenario) => {
@@ -472,6 +453,21 @@ export const SimulatorPage: React.FC = () => {
         if (insertErr) throw insertErr;
       }
 
+      // Gravidade do log da tentativa individual
+      const { error: attemptErr } = await supabase
+        .from('simulation_attempts')
+        .insert({
+          user_id: user.id,
+          scenario_id: activeScenario.id,
+          accuracy: currentAccuracy,
+          tma: tmaFormatted,
+          passed: isPassed,
+          score: currentCorrectDecisions,
+          chat_log: messagesRef.current
+        });
+
+      if (attemptErr) throw attemptErr;
+
       // Reload results from database
       const { data: refreshedResults } = await supabase
         .from('simulation_results')
@@ -524,6 +520,24 @@ export const SimulatorPage: React.FC = () => {
         console.error(err);
         alert('Erro ao excluir categoria: ' + err.message);
       }
+    }
+  };
+
+  const handleToggleCategoryActive = async (cat: Category) => {
+    const nextActive = cat.active === false ? true : false;
+    try {
+      const { error } = await supabase
+        .from('categories')
+        .update({ active: nextActive })
+        .eq('id', cat.id);
+
+      if (error) throw error;
+      
+      // Update local state categories
+      setCategories(prev => prev.map(c => c.id === cat.id ? { ...c, active: nextActive } : c));
+    } catch (err: any) {
+      console.error('Error toggling category active status:', err);
+      alert('Erro ao alterar status da categoria: ' + err.message);
     }
   };
 
@@ -819,6 +833,17 @@ export const SimulatorPage: React.FC = () => {
     );
   }
 
+  const visibleCategories = user?.role === 'admin'
+    ? categories
+    : categories.filter(c => c.active !== false);
+
+  const visibleScenarios = user?.role === 'admin'
+    ? scenarios
+    : scenarios.filter(s => {
+        const cat = categories.find(c => c.name === s.category_name);
+        return cat?.active !== false;
+      });
+
   return (
     <div className="app-container">
       {/* Sidebar (List panel) */}
@@ -828,15 +853,13 @@ export const SimulatorPage: React.FC = () => {
         setSearchQuery={setSearchQuery}
         soundEnabled={soundEnabled}
         setSoundEnabled={setSoundEnabled}
-        lastAccuracy={lastAccuracy}
-        bestAccuracy={bestAccuracy}
-        onClearHistory={handleClearHistory}
         onLogout={logout}
         className={isMobile && sidebarHidden ? 'hidden' : ''}
         editMode={editMode}
         setEditMode={setEditMode}
         onNewCategory={handleNewCategory}
         onNewScenario={handleNewScenario}
+        onOpenHistory={() => setCollaboratorReportOpen(true)}
       >
         {loadingData ? (
           <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '40px 20px', fontSize: '13px' }}>
@@ -844,8 +867,8 @@ export const SimulatorPage: React.FC = () => {
           </div>
         ) : (
           <ChatList
-            categories={categories}
-            scenarios={scenarios}
+            categories={visibleCategories}
+            scenarios={visibleScenarios}
             results={results}
             evaluationResults={evaluationResults}
             user={user!}
@@ -862,6 +885,7 @@ export const SimulatorPage: React.FC = () => {
             onDeleteCategory={handleDeleteCategory}
             onEditScenario={handleEditScenario}
             onDeleteScenario={handleDeleteScenario}
+            onToggleCategoryActive={handleToggleCategoryActive}
           />
         )}
       </Sidebar>
@@ -936,6 +960,17 @@ export const SimulatorPage: React.FC = () => {
         categories={categories}
         onSave={loadInitialData}
         initialNodeKey={focusedNodeKey}
+      />
+
+      {/* Collaborator Personal Report Modal */}
+      <CollaboratorReportModal
+        isOpen={collaboratorReportOpen}
+        onClose={() => {
+          setCollaboratorReportOpen(false);
+          loadInitialData();
+        }}
+        userId={user!.id}
+        userName={user!.nome_completo || user!.email}
       />
     </div>
   );

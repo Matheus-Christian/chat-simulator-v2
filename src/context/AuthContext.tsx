@@ -81,14 +81,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Senha incorreta ou erro de autenticação.' };
       }
 
-      // Validar se o perfil realmente é colaborador
+      // Validar se o perfil realmente é colaborador e não está bloqueado
       const { data: profile, error: pError } = await supabase
         .from('profiles')
-        .select('role')
+        .select('role, blocked')
         .eq('id', data.user.id)
         .single();
 
-      if (pError || !profile || profile.role !== 'colaborador') {
+      if (pError || !profile) {
+        await supabase.auth.signOut();
+        return { ok: false, error: 'Erro ao verificar o perfil do colaborador.' };
+      }
+
+      if (profile.blocked) {
+        await supabase.auth.signOut();
+        return { ok: false, error: 'Acesso bloqueado por excesso de tentativas. Entre em contato com seu supervisor para liberar seu acesso.' };
+      }
+
+      if (profile.role !== 'colaborador') {
         await supabase.auth.signOut();
         return { ok: false, error: 'Acesso negado. Esta conta não possui privilégios de colaborador.' };
       }

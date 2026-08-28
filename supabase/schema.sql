@@ -28,6 +28,7 @@ CREATE TABLE public.categories (
   practices TEXT[] NOT NULL DEFAULT '{}',
   steps TEXT[] NOT NULL DEFAULT '{}',
   suggestions TEXT[] NOT NULL DEFAULT '{}',
+  active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -102,9 +103,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Políticas para Profiles
-CREATE POLICY "Qualquer usuário logado visualiza perfis"
+CREATE POLICY "Colaboradores visualizam seu próprio perfil"
   ON public.profiles FOR SELECT
-  USING (auth.uid() IS NOT NULL);
+  USING (auth.uid() = id OR public.is_admin());
 
 CREATE POLICY "Apenas admins alteram perfis"
   ON public.profiles FOR ALL
@@ -445,6 +446,96 @@ BEGIN
     'email', v_rec.email,
     'id', v_rec.id
   );
+END;
+$$ LANGUAGE plpgsql;
+
+-- 8. Histórico de Tentativas de Simulação (Para visualização do Administrador)
+CREATE TABLE IF NOT EXISTS public.simulation_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL REFERENCES public.scenarios(id) ON DELETE CASCADE,
+  accuracy INTEGER NOT NULL,
+  tma TEXT NOT NULL,
+  passed BOOLEAN NOT NULL,
+  score INTEGER NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  chat_log JSONB NOT NULL
+);
+
+-- Habilitar RLS
+ALTER TABLE public.simulation_attempts ENABLE ROW LEVEL SECURITY;
+
+-- Políticas de Segurança RLS
+CREATE POLICY "Colaboradores visualizam suas próprias tentativas"
+  ON public.simulation_attempts FOR SELECT
+  USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Colaboradores gravam suas próprias tentativas"
+  ON public.simulation_attempts FOR INSERT
+  WITH CHECK (auth.uid() = user_id OR public.is_admin());
+
+-- MIGRATION: Habilitar desativação de categorias para colaboradores
+ALTER TABLE public.categories ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT true;
+
+-- MIGRATION: Habilitar bloqueio de login, tentativas de recuperação e supervisor subordinado
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS supervisor_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS recovery_attempts INTEGER NOT NULL DEFAULT 0;
+
+-- Função de recuperação e redefinição de senha com limite de 3 tentativas
+CREATE OR REPLACE FUNCTION public.verify_and_reset_password(
+  p_email TEXT,
+  p_nascimento TEXT,
+  p_new_password TEXT
+) RETURNS JSONB SECURITY DEFINER AS $$
+DECLARE
+  v_rec RECORD;
+BEGIN
+  -- Verificar se já está bloqueado
+  SELECT id, blocked, recovery_attempts INTO v_rec
+  FROM public.profiles
+  WHERE email = p_email AND role = 'colaborador';
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Dados incorretos.');
+  END IF;
+
+  IF v_rec.blocked THEN
+    RETURN jsonb_build_object('ok', false, 'blocked', true, 'error', 'Acesso bloqueado por excesso de tentativas. Entre em contato com seu supervisor para liberar seu acesso.');
+  END IF;
+
+  -- Validar data de nascimento (conversão segura de TEXT para DATE)
+  IF EXISTS (
+    SELECT 1 FROM public.profiles 
+    WHERE email = p_email AND data_nascimento = p_nascimento::date AND role = 'colaborador'
+  ) THEN
+    -- Redefinir senha no auth.users
+    UPDATE auth.users
+    SET encrypted_password = crypt(p_new_password, gen_salt('bf'))
+    WHERE id = v_rec.id;
+
+    -- Resetar contadores de tentativa
+    UPDATE public.profiles
+    SET recovery_attempts = 0, blocked = false
+    WHERE id = v_rec.id;
+
+    RETURN jsonb_build_object('ok', true);
+  ELSE
+    -- Incrementar tentativas
+    UPDATE public.profiles
+    SET recovery_attempts = recovery_attempts + 1
+    WHERE id = v_rec.id;
+
+    -- Bloquear se atingir 3 tentativas
+    IF v_rec.recovery_attempts + 1 >= 3 THEN
+      UPDATE public.profiles
+      SET blocked = true
+      WHERE id = v_rec.id;
+      RETURN jsonb_build_object('ok', false, 'blocked', true, 'error', 'Acesso bloqueado por excesso de tentativas. Entre em contato com seu supervisor para liberar seu acesso.');
+    END IF;
+
+    RETURN jsonb_build_object('ok', false, 'error', 'Dados incorretos. Restam ' || (3 - (v_rec.recovery_attempts + 1)) || ' tentativas.');
+  END IF;
 END;
 $$ LANGUAGE plpgsql;
 

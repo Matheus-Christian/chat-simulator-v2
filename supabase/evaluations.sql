@@ -65,6 +65,41 @@ BEGIN
 END
 $$;
 
+-- 4.5. Criar tabela de tentativas de avaliação
+CREATE TABLE IF NOT EXISTS public.evaluation_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  category_name TEXT NOT NULL REFERENCES public.categories(name) ON DELETE CASCADE ON UPDATE CASCADE,
+  score INTEGER NOT NULL,
+  passed BOOLEAN NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  answers JSONB NOT NULL
+);
+
+ALTER TABLE public.evaluation_attempts ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE tablename = 'evaluation_attempts' AND policyname = 'Colaboradores visualizam suas próprias tentativas de avaliação'
+  ) THEN
+    CREATE POLICY "Colaboradores visualizam suas próprias tentativas de avaliação"
+      ON public.evaluation_attempts FOR SELECT
+      USING (auth.uid() = user_id OR public.is_admin());
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE tablename = 'evaluation_attempts' AND policyname = 'Colaboradores gravam suas próprias tentativas de avaliação'
+  ) THEN
+    CREATE POLICY "Colaboradores gravam suas próprias tentativas de avaliação"
+      ON public.evaluation_attempts FOR INSERT
+      WITH CHECK (auth.uid() = user_id OR public.is_admin());
+  END IF;
+END
+$$;
+
+
+
 -- 5. Seed default questions for each of the 6 categories (5 questions each)
 
 -- Limpar questões existentes para evitar duplicações se rodar novamente

@@ -3,6 +3,9 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { ScenarioEditorModal } from '../components/ScenarioEditorModal';
 import { CategoryEditorModal } from '../components/CategoryEditorModal';
+import { AttemptHistoryModal } from '../components/AttemptHistoryModal';
+import { EvaluationAttemptHistoryModal } from '../components/EvaluationAttemptHistoryModal';
+import { getDifficultyText } from '../utils/format';
 import { 
   BarChart2, Folder, List, Users, ShieldAlert, Database, 
   Plus, Trash2, Edit, Search, FileText, Upload, Download, 
@@ -54,6 +57,8 @@ export const AdminDashboard: React.FC = () => {
   const [colabSenha, setColabSenha] = useState('');
   const [colabError, setColabError] = useState('');
   const [colabSaving, setColabSaving] = useState(false);
+  const [colabSupervisorId, setColabSupervisorId] = useState('');
+  const [colabBlocked, setColabBlocked] = useState(false);
 
   // Individual Report Modal Form
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -61,12 +66,34 @@ export const AdminDashboard: React.FC = () => {
   const [reportResults, setReportResults] = useState<SimulationResult[]>([]);
   const [loadingReport, setLoadingReport] = useState(false);
 
+  // Attempt History Modal
+  const [attemptModalOpen, setAttemptModalOpen] = useState(false);
+  const [attemptModalScenarioId, setAttemptModalScenarioId] = useState('');
+  const [attemptModalClientName, setAttemptModalClientName] = useState('');
+
+  // Evaluation Attempt History Modal
+  const [evalAttemptModalOpen, setEvalAttemptModalOpen] = useState(false);
+  const [evalAttemptModalCategoryName, setEvalAttemptModalCategoryName] = useState('');
+
   // Admin Modal Form
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPass, setNewAdminPass] = useState('');
   const [adminError, setAdminError] = useState('');
   const [adminSaving, setAdminSaving] = useState(false);
+
+  const handleOpenAttemptHistory = (scenarioId: string) => {
+    const scen = scenarios.find(s => s.id === scenarioId);
+    const clientName = scen ? scen.client_name : 'Cliente';
+    setAttemptModalScenarioId(scenarioId);
+    setAttemptModalClientName(clientName);
+    setAttemptModalOpen(true);
+  };
+
+  const handleOpenEvalAttemptHistory = (categoryName: string) => {
+    setEvalAttemptModalCategoryName(categoryName);
+    setEvalAttemptModalOpen(true);
+  };
 
   // Load all lists
   const loadData = async () => {
@@ -122,6 +149,24 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const handleToggleCategoryActive = async (cat: Category) => {
+    const nextActive = cat.active === false ? true : false;
+    try {
+      const { error } = await supabase
+        .from('categories')
+        .update({ active: nextActive })
+        .eq('id', cat.id);
+
+      if (error) throw error;
+      
+      // Update local state categories
+      setCategories(prev => prev.map(c => c.id === cat.id ? { ...c, active: nextActive } : c));
+    } catch (err: any) {
+      console.error('Error toggling category active status:', err);
+      alert('Erro ao alterar status da categoria: ' + err.message);
+    }
+  };
+
   // --- SCENARIOS CRUD ---
   const openScenarioModal = (scen: Scenario | null = null) => {
     if (categories.length === 0) {
@@ -158,12 +203,16 @@ export const AdminDashboard: React.FC = () => {
       setColabMatricula(colab.matricula || '');
       setColabEmail(colab.email || '');
       setColabSenha('');
+      setColabSupervisorId(colab.supervisor_id || '');
+      setColabBlocked(colab.blocked || false);
     } else {
       setColabNome('');
       setColabNasc('');
       setColabMatricula('');
       setColabEmail('');
       setColabSenha('');
+      setColabSupervisorId('');
+      setColabBlocked(false);
     }
     setIsColabModalOpen(true);
   };
@@ -210,6 +259,17 @@ export const AdminDashboard: React.FC = () => {
           setColabSaving(false);
           return;
         }
+
+        // Sincronizar supervisor e bloqueio
+        const { error: updateProfileErr } = await supabase
+          .from('profiles')
+          .update({ 
+            supervisor_id: colabSupervisorId || null,
+            blocked: colabBlocked
+          })
+          .eq('id', selectedColab.id);
+        if (updateProfileErr) throw updateProfileErr;
+
       } else {
         // Create Collaborator
         const { data, error } = await supabase.rpc('create_collaborator', {
@@ -225,6 +285,19 @@ export const AdminDashboard: React.FC = () => {
           setColabError(data.error || 'Erro ao cadastrar colaborador.');
           setColabSaving(false);
           return;
+        }
+
+        // Sincronizar supervisor e bloqueio
+        const newUserId = data.id;
+        if (newUserId) {
+          const { error: updateProfileErr } = await supabase
+            .from('profiles')
+            .update({ 
+              supervisor_id: colabSupervisorId || null,
+              blocked: colabBlocked
+            })
+            .eq('id', newUserId);
+          if (updateProfileErr) throw updateProfileErr;
         }
       }
 
@@ -689,6 +762,17 @@ export const AdminDashboard: React.FC = () => {
                             <button onClick={() => openCategoryModal(cat)} className="secondary-btn small">
                               <Edit size={12} /> Editar
                             </button>
+                            <button 
+                              onClick={() => handleToggleCategoryActive(cat)} 
+                              className="secondary-btn small"
+                              style={{
+                                backgroundColor: cat.active !== false ? '#d1fae5' : '#fee2e2',
+                                color: cat.active !== false ? '#065f46' : '#991b1b',
+                                borderColor: cat.active !== false ? '#a7f3d0' : '#fca5a5',
+                              }}
+                            >
+                              {cat.active !== false ? 'Ativo' : 'Inativo'}
+                            </button>
                             <button onClick={() => handleDeleteCategory(cat.name)} className="danger-btn small">
                               <Trash2 size={12} /> Excluir
                             </button>
@@ -1143,6 +1227,39 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
 
+              <div className="form-group">
+                <label><User size={13} style={{ marginRight: '4px' }} /> Supervisor Responsável</label>
+                <select
+                  value={colabSupervisorId}
+                  onChange={(e) => setColabSupervisorId(e.target.value)}
+                  disabled={colabSaving}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1.5px solid #dde1e7', outline: 'none', backgroundColor: 'white' }}
+                >
+                  <option value="">Sem supervisor responsável...</option>
+                  {adminsList.map(adm => (
+                    <option key={adm.id} value={adm.id}>
+                      {adm.nome_completo || adm.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedColab && (
+                <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px' }}>
+                  <input
+                    type="checkbox"
+                    id="chk-blocked"
+                    checked={colabBlocked}
+                    onChange={(e) => setColabBlocked(e.target.checked)}
+                    disabled={colabSaving}
+                    style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                  />
+                  <label htmlFor="chk-blocked" style={{ cursor: 'pointer', fontWeight: '600', color: colabBlocked ? '#dc2626' : 'inherit' }}>
+                    Bloquear Acesso (Colaborador inativo/bloqueado no sistema)
+                  </label>
+                </div>
+              )}
+
               {colabError && <span className="id-code-error-msg">{colabError}</span>}
 
               <div className="modal-buttons" style={{ borderTop: '1px solid #eee', paddingTop: '12px' }}>
@@ -1189,12 +1306,10 @@ export const AdminDashboard: React.FC = () => {
                         <thead>
                           <tr>
                             <th style={{ textAlign: 'left' }}>Categoria</th>
-                            <th>Cenário (ID)</th>
-                            <th>Assertividade</th>
-                            <th>Decisões</th>
-                            <th>TMA</th>
+                            <th>Dificuldade</th>
                             <th>Status</th>
                             <th>Tentativas</th>
+                            <th>Histórico</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1203,10 +1318,7 @@ export const AdminDashboard: React.FC = () => {
                             return (
                               <tr key={r.id}>
                                 <td style={{ textAlign: 'left', fontWeight: '500' }}>{r.category_name}</td>
-                                <td><code>{r.scenario_id}</code></td>
-                                <td style={{ fontWeight: 'bold' }}>{Math.round(Number(r.assertividade))}%</td>
-                                <td>{r.correct_decisions}/{r.total_decisions}</td>
-                                <td>{r.tma}</td>
+                                <td><span style={{ fontWeight: '500' }}>{getDifficultyText(r.scenario_id, scenarios)}</span></td>
                                 <td>
                                   <span 
                                     className="badge" 
@@ -1216,6 +1328,16 @@ export const AdminDashboard: React.FC = () => {
                                   </span>
                                 </td>
                                 <td>{r.attempts}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenAttemptHistory(r.scenario_id)}
+                                    className="secondary-btn small"
+                                    style={{ padding: '2px 8px', fontSize: '11px', height: '22px', display: 'flex', alignItems: 'center', gap: '3px', margin: 'auto' }}
+                                  >
+                                    Visualizar
+                                  </button>
+                                </td>
                               </tr>
                             );
                           })}
@@ -1237,22 +1359,17 @@ export const AdminDashboard: React.FC = () => {
                         <thead>
                           <tr>
                             <th style={{ textAlign: 'left' }}>Categoria</th>
-                            <th>Nota (Acerto)</th>
                             <th>Status</th>
                             <th>Tentativas</th>
-                            <th>Última Tentativa</th>
+                            <th>Gabarito</th>
                           </tr>
                         </thead>
                         <tbody>
                           {reportEvalResults.map(r => {
                             const isPassed = r.passed;
-                            const lastAttemptDate = r.last_attempt 
-                              ? new Date(r.last_attempt).toLocaleString('pt-BR') 
-                              : '-';
                             return (
                               <tr key={r.id}>
                                 <td style={{ textAlign: 'left', fontWeight: '500' }}>{r.category_name}</td>
-                                <td style={{ fontWeight: 'bold' }}>{Math.round(Number(r.score))}%</td>
                                 <td>
                                   <span 
                                     className="badge" 
@@ -1262,7 +1379,16 @@ export const AdminDashboard: React.FC = () => {
                                   </span>
                                 </td>
                                 <td>{r.attempts}</td>
-                                <td>{lastAttemptDate}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEvalAttemptHistory(r.category_name)}
+                                    className="secondary-btn small"
+                                    style={{ padding: '2px 8px', fontSize: '11px', height: '22px', display: 'flex', alignItems: 'center', gap: '3px', margin: 'auto' }}
+                                  >
+                                    Visualizar
+                                  </button>
+                                </td>
                               </tr>
                             );
                           })}
@@ -1333,6 +1459,23 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* --- ATTEMPT HISTORY MODAL --- */}
+      <AttemptHistoryModal
+        isOpen={attemptModalOpen}
+        onClose={() => setAttemptModalOpen(false)}
+        userId={reportColab?.id || ''}
+        scenarioId={attemptModalScenarioId}
+        clientName={attemptModalClientName}
+      />
+
+      {/* --- EVALUATION ATTEMPT HISTORY MODAL --- */}
+      <EvaluationAttemptHistoryModal
+        isOpen={evalAttemptModalOpen}
+        onClose={() => setEvalAttemptModalOpen(false)}
+        userId={reportColab?.id || ''}
+        categoryName={evalAttemptModalCategoryName}
+      />
     </div>
   );
 };

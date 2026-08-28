@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Trash2, Search, LogOut, Shield } from 'lucide-react';
+import { Volume2, VolumeX, Search, LogOut, Shield, FileText } from 'lucide-react';
 import type { Profile } from '../types';
 import logoImg from '../assets/logo.png';
 
@@ -10,9 +10,6 @@ interface SidebarProps {
   soundEnabled: boolean;
   setSearchEnabled?: any; // compat placeholder if needed
   setSoundEnabled: (s: boolean) => void;
-  lastAccuracy: number;
-  bestAccuracy: number;
-  onClearHistory: () => void;
   onLogout: () => void;
   children: React.ReactNode;
   className?: string;
@@ -20,6 +17,7 @@ interface SidebarProps {
   setEditMode?: (e: boolean) => void;
   onNewCategory?: () => void;
   onNewScenario?: () => void;
+  onOpenHistory?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -28,9 +26,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setSearchQuery,
   soundEnabled,
   setSoundEnabled,
-  lastAccuracy,
-  bestAccuracy,
-  onClearHistory,
   onLogout,
   children,
   className,
@@ -38,6 +33,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setEditMode,
   onNewCategory,
   onNewScenario,
+  onOpenHistory,
 }) => {
   return (
     <aside className={`sidebar ${className || ''}`}>
@@ -78,35 +74,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             </>
           ) : (
-            <button 
-              className="icon-btn" 
-              title="Sair" 
-              onClick={onLogout}
-            >
-              <LogOut size={20} />
-            </button>
+            <>
+              <button 
+                className="icon-btn" 
+                title="Meu Histórico de Desempenho" 
+                onClick={onOpenHistory}
+              >
+                <FileText size={20} />
+              </button>
+              <button 
+                className="icon-btn" 
+                title="Sair" 
+                onClick={onLogout}
+              >
+                <LogOut size={20} />
+              </button>
+            </>
           )}
         </div>
       </header>
-
-      {/* Stats Panel */}
-      <div className="ranking-panel">
-        <div className="ranking-item">
-          <span className="ranking-label">Última:</span>
-          <span className="ranking-value">{lastAccuracy}%</span>
-        </div>
-        <div className="ranking-item">
-          <span className="ranking-label">Melhor:</span>
-          <span className="ranking-value" style={{ color: '#25D366' }}>{bestAccuracy}%</span>
-        </div>
-        <button 
-          className="icon-btn small-btn" 
-          title="Limpar Histórico Local" 
-          onClick={onClearHistory}
-        >
-          <Trash2 size={14} />
-        </button>
-      </div>
 
       {/* Search Bar */}
       <div className="search-bar">

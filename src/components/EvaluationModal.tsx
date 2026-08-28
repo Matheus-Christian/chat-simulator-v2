@@ -96,6 +96,32 @@ export const EvaluationModal: React.FC<EvaluationModalProps> = ({
       // Save to Database
       try {
         setSavingResult(true);
+
+        const answersPayload = questions.map((q, idx) => {
+          const chosenIdx = selectedAnswers[idx];
+          const chosenText = chosenIdx !== undefined ? q.options[chosenIdx] : 'Não respondida';
+          const correctText = q.options[q.correct_option_idx];
+          return {
+            question_text: q.question_text,
+            chosen_option: chosenText,
+            correct_option: correctText,
+            is_correct: chosenIdx === q.correct_option_idx
+          };
+        });
+
+        // Gravar tentativa individual
+        const { error: attemptErr } = await supabase
+          .from('evaluation_attempts')
+          .insert({
+            user_id: userId,
+            category_name: categoryName,
+            score: finalScore,
+            passed: isApproved,
+            answers: answersPayload
+          });
+
+        if (attemptErr) throw attemptErr;
+
         const { data: existing, error: selectErr } = await supabase
           .from('evaluation_results')
           .select('*')
