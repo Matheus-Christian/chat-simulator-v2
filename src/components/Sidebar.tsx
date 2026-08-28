@@ -16,6 +16,10 @@ interface SidebarProps {
   onLogout: () => void;
   children: React.ReactNode;
   className?: string;
+  editMode?: boolean;
+  setEditMode?: (e: boolean) => void;
+  onNewCategory?: () => void;
+  onNewScenario?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -30,6 +34,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLogout,
   children,
   className,
+  editMode = false,
+  setEditMode,
+  onNewCategory,
+  onNewScenario,
 }) => {
   return (
     <aside className={`sidebar ${className || ''}`}>
@@ -38,7 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="user-profile">
           <img src={logoImg} alt="Sebratel" style={{ height: '28px', width: 'auto', objectFit: 'contain' }} />
         </div>
-        <div className="header-actions">
+        <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {/* Sound toggle */}
           <button 
             className="icon-btn" 
@@ -50,13 +58,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
           
           {/* Switch to Admin dashboard (if admin) or standard Logout */}
           {user.role === 'admin' ? (
-            <button 
-              className="icon-btn" 
-              title="Voltar ao Painel" 
-              onClick={() => window.location.hash = '#/admin'}
-            >
-              <Shield size={20} style={{ color: 'var(--brand-red)' }} />
-            </button>
+            <>
+              {/* Toggle Edit Mode */}
+              <button 
+                className="icon-btn" 
+                title={editMode ? "Desativar Modo Edição" : "Ativar Modo Edição"} 
+                onClick={() => setEditMode?.(!editMode)}
+                style={editMode ? { color: 'var(--brand-red)', backgroundColor: 'rgba(209, 11, 23, 0.15)' } : undefined}
+              >
+                <span style={{ fontSize: '16px', fontWeight: 'bold' }}>✎</span>
+              </button>
+              
+              <button 
+                className="icon-btn" 
+                title="Voltar ao Painel" 
+                onClick={() => window.location.hash = '#/admin'}
+              >
+                <Shield size={20} style={{ color: 'var(--brand-red)' }} />
+              </button>
+            </>
           ) : (
             <button 
               className="icon-btn" 
@@ -101,8 +121,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
+      {/* Edit Mode Category & Scenario Controls */}
+      {editMode && user.role === 'admin' && (
+        <div style={{ display: 'flex', gap: '8px', padding: '10px 16px', background: '#f8fafc', borderBottom: '1px solid var(--border-color)', flexShrink: 0 }}>
+          <button 
+            type="button"
+            onClick={onNewCategory} 
+            className="primary-btn small" 
+            style={{ flex: 1, padding: '6px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', height: '30px' }}
+          >
+            + Nova Categoria
+          </button>
+          <button 
+            type="button"
+            onClick={onNewScenario} 
+            className="primary-btn small" 
+            style={{ flex: 1, padding: '6px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', backgroundColor: 'var(--admin-sidebar-bg)', height: '30px' }}
+          >
+            + Novo Cenário
+          </button>
+        </div>
+      )}
+
       {/* Chat List Container */}
-      <div className="chat-list">
+      <div className="chat-list" style={{ flex: 1, overflowY: 'auto' }}>
         {children}
       </div>
     </aside>

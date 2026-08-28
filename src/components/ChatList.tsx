@@ -20,6 +20,11 @@ interface ChatListProps {
   onSelectScenario: (scen: Scenario) => void;
   scenariosUnread: Record<string, boolean>;
   onOpenEvaluation: (categoryName: string) => void;
+  editMode?: boolean;
+  onEditCategory?: (cat: Category) => void;
+  onDeleteCategory?: (catName: string) => void;
+  onEditScenario?: (scen: Scenario) => void;
+  onDeleteScenario?: (id: string) => void;
 }
 
 export const ChatList: React.FC<ChatListProps> = ({
@@ -33,6 +38,11 @@ export const ChatList: React.FC<ChatListProps> = ({
   onSelectScenario,
   scenariosUnread,
   onOpenEvaluation,
+  editMode = false,
+  onEditCategory,
+  onDeleteCategory,
+  onEditScenario,
+  onDeleteScenario,
 }) => {
   // Collapsed state for each category
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -123,7 +133,27 @@ export const ChatList: React.FC<ChatListProps> = ({
               onClick={() => toggleCategory(cat.name)}
               style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
             >
-              <span>{cat.name} ({catScenarios.length})</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span>{cat.name} ({catScenarios.length})</span>
+                {editMode && user.role === 'admin' && (
+                  <div style={{ display: 'inline-flex', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+                    <button 
+                      onClick={() => onEditCategory?.(cat)}
+                      title="Editar Categoria"
+                      style={{ border: 'none', background: 'none', color: '#2563eb', cursor: 'pointer', fontSize: '13px', padding: '2px', outline: 'none' }}
+                    >
+                      ✎
+                    </button>
+                    <button 
+                      onClick={() => onDeleteCategory?.(cat.name)}
+                      title="Excluir Categoria"
+                      style={{ border: 'none', background: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '13px', padding: '2px', outline: 'none' }}
+                    >
+                      🗑
+                    </button>
+                  </div>
+                )}
+              </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }} onClick={(e) => e.stopPropagation()}>
                 {user.role === 'colaborador' && (
@@ -190,38 +220,63 @@ export const ChatList: React.FC<ChatListProps> = ({
                     key={scen.id}
                     onClick={handleItemClick}
                     className={`chat-item ${isLocked ? 'locked' : ''} ${isActive ? 'active' : ''} ${isUnread && !isLocked ? 'unread' : ''}`}
+                    style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
                   >
-                    <div 
-                      className="avatar-initials"
-                      style={isLocked ? { opacity: 0.5 } : undefined}
-                    >
-                      {getInitials(scen.client_name)}
-                    </div>
-
-                    <div className="chat-item-info" style={isLocked ? { opacity: 0.5 } : undefined}>
-                      <div className="chat-item-top">
-                        <span className="chat-item-name">
-                          {isLocked && <Lock size={12} style={{ color: '#e74c3c', marginRight: '4px' }} />}
-                          {scen.client_name}
-                        </span>
-                        <span className="chat-item-time">
-                          {scenResult ? `${Math.round(Number(scenResult.assertividade))}%` : '—'}
-                        </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px', flex: 1, overflow: 'hidden' }}>
+                      <div 
+                        className="avatar-initials"
+                        style={isLocked ? { opacity: 0.5 } : undefined}
+                      >
+                        {getInitials(scen.client_name)}
                       </div>
 
-                      <div className="chat-item-last">
-                        <span>{scen.title}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          {isPassed && <Check size={12} style={{ color: '#25D366' }} />}
-                          <span 
-                            className="badge" 
-                            style={{ backgroundColor: diff.color }}
-                          >
-                            {diff.text}
+                      <div className="chat-item-info" style={isLocked ? { opacity: 0.5 } : undefined}>
+                        <div className="chat-item-top">
+                          <span className="chat-item-name">
+                            {isLocked && <Lock size={12} style={{ color: '#e74c3c', marginRight: '4px' }} />}
+                            {scen.client_name}
                           </span>
+                          <span className="chat-item-time">
+                            {scenResult ? `${Math.round(Number(scenResult.assertividade))}%` : '—'}
+                          </span>
+                        </div>
+
+                        <div className="chat-item-last">
+                          <span>{scen.title}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            {isPassed && <Check size={12} style={{ color: '#25D366' }} />}
+                            <span 
+                              className="badge" 
+                              style={{ backgroundColor: diff.color }}
+                            >
+                              {diff.text}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
+
+                    {editMode && user.role === 'admin' && (
+                      <div 
+                        style={{ display: 'flex', gap: '6px', marginLeft: '10px', zIndex: 10, flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          onClick={() => onEditScenario?.(scen)}
+                          title="Editar Cenário"
+                          style={{ border: 'none', background: 'none', color: '#2563eb', cursor: 'pointer', fontSize: '14px', padding: '4px', outline: 'none' }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          onClick={() => onDeleteScenario?.(scen.id)}
+                          title="Excluir Cenário"
+                          style={{ border: 'none', background: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '14px', padding: '4px', outline: 'none' }}
+                        >
+                          🗑
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

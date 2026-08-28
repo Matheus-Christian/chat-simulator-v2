@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Plus, Trash, Eye, List } from 'lucide-react';
+import { X, Plus, Trash, Eye, List, MessageSquare } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Scenario } from '../types';
 
@@ -25,6 +25,7 @@ interface ScenarioEditorModalProps {
   scenario: Scenario | null; // null if creating new
   categories: { name: string }[];
   onSave: () => void;
+  initialNodeKey?: string;
 }
 
 export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
@@ -33,6 +34,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
   scenario,
   categories,
   onSave,
+  initialNodeKey,
 }) => {
   const [id, setId] = useState('');
   const [title, setTitle] = useState('');
@@ -46,7 +48,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
 
   // Tree View State
-  const [viewMode, setViewMode] = useState<'tree' | 'list'>('tree');
+  const [viewMode, setViewMode] = useState<'tree' | 'list' | 'chat'>('tree');
   const [selectedNodeKey, setSelectedNodeKey] = useState<string>('start');
   const [paths, setPaths] = useState<Array<{ d: string; isCorrect: boolean; key: string }>>([]);
 
@@ -86,10 +88,10 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
             ]
           }
         });
-        setSelectedNodeKey('start');
+        setSelectedNodeKey(initialNodeKey || 'start');
       }
     }
-  }, [isOpen, scenario, categories]);
+  }, [isOpen, scenario, categories, initialNodeKey]);
 
   const loadScenarioSteps = async (scenId: string) => {
     try {
@@ -144,11 +146,245 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
       }
 
       setSteps(stepsMap);
-      setSelectedNodeKey('start');
+      setSelectedNodeKey(initialNodeKey || 'start');
     } catch (e) {
       console.error(e);
       alert('Erro ao carregar os passos do cenário.');
     }
+  };
+
+  const renderChatNode = (nodeKey: string, depth: number = 0, visited = new Set<string>()): React.ReactNode => {
+    if (nodeKey === 'END') {
+      return (
+        <div key={nodeKey + '-' + depth} style={{ display: 'flex', justifyContent: 'center', margin: '10px 0', width: '100%' }}>
+          <div style={{ background: '#f0fdf4', border: '1px dashed #2ecc71', padding: '6px 12px', borderRadius: '8px', color: '#15803d', fontSize: '12px', fontWeight: 600 }}>
+            🏁 FIM (Sucesso)
+          </div>
+        </div>
+      );
+    }
+    if (nodeKey === 'END_VISITA') {
+      return (
+        <div key={nodeKey + '-' + depth} style={{ display: 'flex', justifyContent: 'center', margin: '10px 0', width: '100%' }}>
+          <div style={{ background: '#fffbeb', border: '1px dashed #f39c12', padding: '6px 12px', borderRadius: '8px', color: '#b45309', fontSize: '12px', fontWeight: 600 }}>
+            🔧 FIM (Visita Técnica)
+          </div>
+        </div>
+      );
+    }
+
+    if (visited.has(nodeKey)) {
+      return (
+        <div key={nodeKey + '-' + depth + '-loop'} style={{ display: 'flex', justifyContent: 'center', margin: '5px 0', width: '100%' }}>
+          <div style={{ background: '#fef2f2', border: '1px solid #f87171', padding: '4px 10px', borderRadius: '6px', color: '#991b1b', fontSize: '11px' }}>
+            🔁 Loop detectado: volta para o nó <code>{nodeKey}</code>
+          </div>
+        </div>
+      );
+    }
+
+    const step = steps[nodeKey];
+    if (!step) {
+      return (
+        <div key={nodeKey + '-' + depth + '-missing'} style={{ display: 'flex', justifyContent: 'center', margin: '10px 0', width: '100%' }}>
+          <div style={{ background: '#fffbeb', border: '1px solid #fbbf24', padding: '10px', borderRadius: '8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '12px', color: '#b45309' }}>Nó inexistente: <strong>{nodeKey}</strong></span>
+            <button 
+              type="button" 
+              className="primary-btn small" 
+              onClick={() => {
+                setSteps(prev => ({
+                  ...prev,
+                  [nodeKey]: {
+                    step_key: nodeKey,
+                    client_message: '',
+                    is_system_action: false,
+                    system_message: '',
+                    options: [
+                      { option_text: '', points: 1, next_step_key: 'END' },
+                      { option_text: '', points: 0, next_step_key: 'END' }
+                    ]
+                  }
+                }));
+              }}
+              style={{ padding: '4px 8px', fontSize: '11px' }}
+            >
+              + Criar Nó "{nodeKey}"
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const newVisited = new Set(visited);
+    newVisited.add(nodeKey);
+
+    return (
+      <div 
+        key={nodeKey + '-' + depth} 
+        style={{ 
+          display: 'flex', 
+          flexDirection: 'column', 
+          gap: '12px', 
+          borderLeft: '2px solid #cbd5e1', 
+          paddingLeft: '15px', 
+          marginLeft: depth > 0 ? '15px' : '0px', 
+          marginTop: '10px', 
+          marginBottom: '10px',
+          width: '100%',
+          maxWidth: '100%',
+          boxSizing: 'border-box'
+        }}
+      >
+        {/* Node Badge Label */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: '#64748b' }}>
+          <span style={{ fontWeight: 700, backgroundColor: '#e2e8f0', padding: '2px 6px', borderRadius: '4px', fontFamily: 'monospace' }}>
+            Nó: {nodeKey}
+          </span>
+          <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+            <input 
+              type="checkbox"
+              checked={step.is_system_action}
+              onChange={(e) => handleUpdateStepField(nodeKey, 'is_system_action', e.target.checked)}
+              disabled={isSaving}
+            />
+            Ação automática?
+          </label>
+        </div>
+
+        {step.is_system_action ? (
+          // System action message
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+            {/* System Bubble */}
+            <div style={{ alignSelf: 'center', background: '#e2e8f0', color: '#334155', borderRadius: '8px', padding: '8px 12px', fontSize: '13px', width: '90%', maxWidth: '500px' }}>
+              <div style={{ fontWeight: 600, fontSize: '11px', textTransform: 'uppercase', marginBottom: '4px', opacity: 0.8 }}>Mensagem de Sistema (Ação)</div>
+              <input 
+                type="text"
+                value={step.system_message}
+                onChange={(e) => handleUpdateStepField(nodeKey, 'system_message', e.target.value)}
+                placeholder="Ação automática (ex: Reiniciando sinal...)"
+                style={{ width: '100%', background: 'transparent', border: 'none', borderBottom: '1px solid #cbd5e1', outline: 'none', padding: '2px 0', fontSize: '13px' }}
+                disabled={isSaving}
+                required
+              />
+            </div>
+
+            {/* Client Response Bubble (Auto action has 1 response) */}
+            {step.options.slice(0, 1).map((opt, oIdx) => (
+              <div key={oIdx} style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+                {/* Client bubble (left side) */}
+                <div style={{ alignSelf: 'flex-start', background: '#fff', borderRadius: '12px 12px 12px 0', padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)', maxWidth: '85%', minWidth: '200px' }}>
+                  <div style={{ fontWeight: 600, fontSize: '11px', color: '#df2020', marginBottom: '4px' }}>Resposta Automática do Cliente</div>
+                  <textarea
+                    rows={2}
+                    value={opt.option_text}
+                    onChange={(e) => handleUpdateOptionField(nodeKey, oIdx, 'option_text', e.target.value)}
+                    placeholder="O que o cliente responde..."
+                    style={{ width: '100%', border: 'none', outline: 'none', resize: 'none', fontSize: '13px' }}
+                    disabled={isSaving}
+                    required
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', borderTop: '1px solid #f1f5f9', paddingTop: '6px' }}>
+                    <span style={{ fontSize: '10px', color: '#64748b' }}>Próximo nó:</span>
+                    <select
+                      value={opt.next_step_key}
+                      onChange={(e) => handleUpdateOptionField(nodeKey, oIdx, 'next_step_key', e.target.value)}
+                      style={{ fontSize: '11px', padding: '2px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
+                      disabled={isSaving}
+                    >
+                      {availableNodes.map((n, i) => (
+                        <option key={i} value={n}>{n === 'END' ? 'FIM (Sucesso)' : n === 'END_VISITA' ? 'FIM (Visita)' : n}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Recursion for next step */}
+                {renderChatNode(opt.next_step_key, depth + 1, newVisited)}
+              </div>
+            ))}
+          </div>
+        ) : (
+          // Regular customer step
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
+            {/* Client Bubble (left side) */}
+            <div style={{ alignSelf: 'flex-start', background: '#fff', borderRadius: '12px 12px 12px 0', padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)', maxWidth: '85%', minWidth: '240px' }}>
+              <div style={{ fontWeight: 600, fontSize: '11px', color: '#df2020', marginBottom: '4px' }}>Mensagem do Cliente</div>
+              <textarea
+                rows={2}
+                value={step.client_message}
+                onChange={(e) => handleUpdateStepField(nodeKey, 'client_message', e.target.value)}
+                placeholder="Olá, preciso de ajuda com..."
+                style={{ width: '100%', border: 'none', outline: 'none', resize: 'none', fontSize: '13px' }}
+                disabled={isSaving}
+                required
+              />
+            </div>
+
+            {/* Operator Choices (right side) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', width: '100%', alignItems: 'flex-end' }}>
+              {step.options.map((opt, oIdx) => (
+                <div 
+                  key={oIdx} 
+                  style={{ 
+                    display: 'flex', 
+                    flexDirection: 'column', 
+                    alignItems: 'flex-end', 
+                    width: '100%'
+                  }}
+                >
+                  {/* Operator option bubble */}
+                  <div style={{ background: '#fff8a6', borderRadius: '12px 12px 0 12px', padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)', maxWidth: '85%', minWidth: '240px' }}>
+                    <div style={{ fontWeight: 600, fontSize: '11px', color: '#657f00', marginBottom: '4px' }}>Opção de Resposta {oIdx + 1}</div>
+                    <textarea
+                      rows={2}
+                      value={opt.option_text}
+                      onChange={(e) => handleUpdateOptionField(nodeKey, oIdx, 'option_text', e.target.value)}
+                      placeholder="Texto da escolha do operador..."
+                      style={{ width: '100%', border: 'none', outline: 'none', resize: 'none', background: 'transparent', fontSize: '13px' }}
+                      disabled={isSaving}
+                      required
+                    />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginTop: '6px', borderTop: '1px solid rgba(0,0,0,0.05)', paddingTop: '6px', fontSize: '10px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '3px', cursor: 'pointer' }}>
+                        <span>Pontos:</span>
+                        <input 
+                          type="number"
+                          min={0}
+                          max={1}
+                          value={opt.points}
+                          onChange={(e) => handleUpdateOptionField(nodeKey, oIdx, 'points', Number(e.target.value))}
+                          style={{ width: '35px', padding: '1px', border: '1px solid #cbd5e1', borderRadius: '3px', fontSize: '10px' }}
+                          disabled={isSaving}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                        <span>➔ Próximo:</span>
+                        <select
+                          value={opt.next_step_key}
+                          onChange={(e) => handleUpdateOptionField(nodeKey, oIdx, 'next_step_key', e.target.value)}
+                          style={{ fontSize: '10px', padding: '1px', border: '1px solid #cbd5e1', borderRadius: '3px' }}
+                          disabled={isSaving}
+                        >
+                          {availableNodes.map((n, i) => (
+                            <option key={i} value={n}>{n === 'END' ? 'FIM (Sucesso)' : n === 'END_VISITA' ? 'FIM (Visita)' : n}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Render recursion under the option */}
+                  <div style={{ width: '95%', alignSelf: 'flex-start', marginTop: '8px' }}>
+                    {renderChatNode(opt.next_step_key, depth + 1, newVisited)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleAddStep = () => {
@@ -501,6 +737,25 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
               >
                 <List size={13} /> Lista
               </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('chat')}
+                className={`toggle-btn ${viewMode === 'chat' ? 'active' : ''}`}
+                style={{
+                  padding: '6px 12px',
+                  border: 'none',
+                  background: viewMode === 'chat' ? 'var(--admin-sidebar-bg)' : '#fff',
+                  color: viewMode === 'chat' ? '#fff' : 'var(--text-primary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <MessageSquare size={13} /> Conversa
+              </button>
             </div>
             
             <button className="icon-btn" onClick={onClose} disabled={isSaving} style={{ color: 'var(--text-secondary)' }}>
@@ -797,7 +1052,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
                   })}
                 </div>
               </div>
-            ) : (
+            ) : viewMode === 'tree' ? (
               // ==========================================
               // 2. DYNAMIC DECISION TREE VIEW (Visual Board & Editor Split)
               // ==========================================
@@ -1200,6 +1455,39 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
                       >
                         <Trash size={14} /> Excluir Nó de Diálogo
                       </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              // ==========================================
+              // 3. CHAT MODE VIEW (linear Whatsapp style)
+              // ==========================================
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', flex: 1, overflowY: 'auto', background: '#efeae2', borderRadius: '8px', padding: '20px', border: '1px solid #cbd5e1' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(0,0,0,0.1)', paddingBottom: '10px', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                  <h3 style={{ fontSize: '14px', fontWeight: '700', margin: 0, color: 'var(--text-primary)' }}>Fluxo de Conversa</h3>
+                  <button 
+                    type="button" 
+                    onClick={handleAddStep} 
+                    className="primary-btn small"
+                    disabled={isSaving}
+                  >
+                    <Plus size={14} /> Novo Nó
+                  </button>
+                </div>
+                
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
+                  {renderChatNode('start')}
+                  
+                  {/* Disconnected nodes */}
+                  {Object.keys(steps).some(k => k !== 'start' && !JSON.stringify(steps).includes(`"next_step_key":"${k}"`)) && (
+                    <div style={{ borderTop: '2px dashed #cbd5e1', marginTop: '30px', paddingTop: '15px' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', marginBottom: '10px' }}>Nós Desconectados:</div>
+                      {Object.keys(steps).filter(k => k !== 'start' && !JSON.stringify(steps).includes(`"next_step_key":"${k}"`)).map(k => (
+                        <div key={k} style={{ marginBottom: '15px', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '10px', background: '#fff' }}>
+                          {renderChatNode(k)}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

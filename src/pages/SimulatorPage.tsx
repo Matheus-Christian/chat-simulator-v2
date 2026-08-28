@@ -7,6 +7,8 @@ import { ChatArea } from '../components/ChatArea';
 import { GuidancePopup } from '../components/GuidancePopup';
 import { ResultModal } from '../components/ResultModal';
 import { EvaluationModal } from '../components/EvaluationModal';
+import { ScenarioEditorModal } from '../components/ScenarioEditorModal';
+import { CategoryEditorModal } from '../components/CategoryEditorModal';
 import type { Category, Scenario, SimulationResult, ChatStepWithOptions, ChatOption, EvaluationResult } from '../types';
 import logoImg from '../assets/logo.png';
 
@@ -14,6 +16,8 @@ interface Message {
   text: string;
   type: 'in' | 'out';
   time: string;
+  stepKey?: string;
+  optionId?: string;
 }
 
 export const SimulatorPage: React.FC = () => {
@@ -35,6 +39,19 @@ export const SimulatorPage: React.FC = () => {
   // Evaluation modal state
   const [evalModalOpen, setEvalModalOpen] = useState(false);
   const [evalCategoryName, setEvalCategoryName] = useState<string>('');
+
+  // Edit mode states
+  const [editMode, setEditMode] = useState(false);
+  const [activeStepKey, setActiveStepKey] = useState<string | null>(null);
+
+  // Category Editor Modal State
+  const [isCatModalOpen, setIsCatModalOpen] = useState(false);
+  const [selectedCategoryForEdit, setSelectedCategoryForEdit] = useState<Category | null>(null);
+
+  // Scenario Editor Modal State
+  const [isScenarioModalOpen, setIsScenarioModalOpen] = useState(false);
+  const [selectedScenarioForEdit, setSelectedScenarioForEdit] = useState<Scenario | null>(null);
+  const [focusedNodeKey, setFocusedNodeKey] = useState<string>('start');
 
   // Active game states
   const [activeScenario, setActiveScenario] = useState<Scenario | null>(null);
@@ -275,6 +292,7 @@ export const SimulatorPage: React.FC = () => {
       });
 
       activeStepsRef.current = stepsMap;
+      setActiveStepKey('start');
 
       startTmaTimer();
       processStep('start', stepsMap);
@@ -287,6 +305,7 @@ export const SimulatorPage: React.FC = () => {
 
   // Core Game State Machine
   const processStep = (stepId: string, stepsMap: Record<string, ChatStepWithOptions>) => {
+    setActiveStepKey(stepId);
     if (stepId === 'END' || stepId === 'END_VISITA') {
       finishChat();
       return;
@@ -305,7 +324,7 @@ export const SimulatorPage: React.FC = () => {
       setTimeout(() => {
         // Render operator message
         if (step.system_message) {
-          setMessages(prev => [...prev, { text: step.system_message!, type: 'out', time: getFormattedTime() }]);
+          setMessages(prev => [...prev, { text: step.system_message!, type: 'out', time: getFormattedTime(), stepKey: stepId }]);
         }
 
         // Wait 1s, show typing indicator, client responds
@@ -325,7 +344,7 @@ export const SimulatorPage: React.FC = () => {
             }
             const randomOpt = optionsList[Math.floor(Math.random() * optionsList.length)];
             
-            setMessages(prev => [...prev, { text: randomOpt.option_text, type: 'in', time: getFormattedTime() }]);
+            setMessages(prev => [...prev, { text: randomOpt.option_text, type: 'in', time: getFormattedTime(), stepKey: stepId, optionId: randomOpt.id }]);
             processStep(randomOpt.next_step_key, stepsMap);
 
           }, 2000);
@@ -342,7 +361,7 @@ export const SimulatorPage: React.FC = () => {
         setClientStatus('online');
 
         if (step.client_message) {
-          setMessages(prev => [...prev, { text: step.client_message!, type: 'in', time: getFormattedTime() }]);
+          setMessages(prev => [...prev, { text: step.client_message!, type: 'in', time: getFormattedTime(), stepKey: stepId }]);
         }
 
         // Embaralhar as opções
@@ -356,7 +375,7 @@ export const SimulatorPage: React.FC = () => {
     setCurrentOptions([]); // Clear immediately
     
     // Add operators message
-    setMessages(prev => [...prev, { text: option.option_text, type: 'out', time: getFormattedTime() }]);
+    setMessages(prev => [...prev, { text: option.option_text, type: 'out', time: getFormattedTime(), stepKey: activeStepKey || undefined, optionId: option.id }]);
 
     const newTotalDecisions = totalDecisionsRef.current + 1;
     const isCorrect = option.points > 0;
@@ -478,9 +497,241 @@ export const SimulatorPage: React.FC = () => {
     scoreRef.current = 0;
     correctDecisionsRef.current = 0;
     totalDecisionsRef.current = 0;
+    setActiveStepKey(null);
 
     if (isMobile) {
       setSidebarHidden(false);
+    }
+  };
+
+  // Category CRUD
+  const handleEditCategory = (cat: Category) => {
+    setSelectedCategoryForEdit(cat);
+    setIsCatModalOpen(true);
+  };
+
+  const handleDeleteCategory = async (name: string) => {
+    if (window.confirm(`Excluir a categoria "${name}" apagará todos os seus cenários associados. Continuar?`)) {
+      try {
+        const { error } = await supabase
+          .from('categories')
+          .delete()
+          .eq('name', name);
+        if (error) throw error;
+        alert('Categoria excluída com sucesso.');
+        loadInitialData();
+      } catch (err: any) {
+        console.error(err);
+        alert('Erro ao excluir categoria: ' + err.message);
+      }
+    }
+  };
+
+  const handleNewCategory = () => {
+    setSelectedCategoryForEdit(null);
+    setIsCatModalOpen(true);
+  };
+
+  // Scenario CRUD
+  const handleEditScenario = (scen: Scenario) => {
+    setSelectedScenarioForEdit(scen);
+    setFocusedNodeKey('start');
+    setIsScenarioModalOpen(true);
+  };
+
+  const handleDeleteScenario = async (id: string) => {
+    if (window.confirm(`Deseja realmente excluir o cenário "${id}"?`)) {
+      try {
+        const { error } = await supabase
+          .from('scenarios')
+          .delete()
+          .eq('id', id);
+        if (error) throw error;
+        alert('Cenário excluído com sucesso.');
+        if (activeScenario?.id === id) {
+          setActiveScenario(null);
+          setMessages([]);
+          setCurrentOptions([]);
+          setActiveStepKey(null);
+        }
+        loadInitialData();
+      } catch (err: any) {
+        console.error(err);
+        alert('Erro ao excluir cenário: ' + err.message);
+      }
+    }
+  };
+
+  const handleNewScenario = () => {
+    if (categories.length === 0) {
+      alert('Você precisa cadastrar pelo menos uma categoria antes.');
+      return;
+    }
+    setSelectedScenarioForEdit(null);
+    setFocusedNodeKey('start');
+    setIsScenarioModalOpen(true);
+  };
+
+  const handleEditNode = (nodeKey: string) => {
+    if (!activeScenario) return;
+    setSelectedScenarioForEdit(activeScenario);
+    setFocusedNodeKey(nodeKey);
+    setIsScenarioModalOpen(true);
+  };
+
+  const reloadActiveScenarioSteps = async () => {
+    if (!activeScenario) return;
+    try {
+      const { data: stepsData, error: stepsErr } = await supabase
+        .from('chat_steps')
+        .select(`
+          id,
+          scenario_id,
+          step_key,
+          client_message,
+          is_system_action,
+          system_message,
+          options: chat_options (
+            id,
+            step_id,
+            option_text,
+            points,
+            next_step_key
+          )
+        `)
+        .eq('scenario_id', activeScenario.id);
+
+      if (stepsErr) throw stepsErr;
+
+      const stepsMap: Record<string, ChatStepWithOptions> = {};
+      stepsData?.forEach(step => {
+        stepsMap[step.step_key] = {
+          id: step.id,
+          scenario_id: step.scenario_id,
+          step_key: step.step_key,
+          client_message: step.client_message,
+          is_system_action: step.is_system_action,
+          system_message: step.system_message,
+          options: (step.options as any) || []
+        };
+      });
+
+      activeStepsRef.current = stepsMap;
+    } catch (e) {
+      console.error('Error reloading active steps:', e);
+    }
+  };
+
+  const handleSaveInlineMessage = async (index: number, newText: string, stepKey?: string, optionId?: string) => {
+    if (!activeScenario) return;
+
+    try {
+      if (optionId) {
+        // Edit in chat_options
+        const { error } = await supabase
+          .from('chat_options')
+          .update({ option_text: newText })
+          .eq('id', optionId);
+
+        if (error) throw error;
+      } else if (stepKey) {
+        // Edit in chat_steps (either client message or system message)
+        const step = activeStepsRef.current[stepKey];
+        if (!step) return;
+
+        const updateData: any = {};
+        if (step.is_system_action) {
+          updateData.system_message = newText;
+        } else {
+          updateData.client_message = newText;
+        }
+
+        const { error } = await supabase
+          .from('chat_steps')
+          .update(updateData)
+          .eq('scenario_id', activeScenario.id)
+          .eq('step_key', stepKey);
+
+        if (error) throw error;
+      }
+
+      // Update local messages array
+      setMessages(prev => prev.map((m, i) => i === index ? { ...m, text: newText } : m));
+
+      // Reload active steps in background
+      await reloadActiveScenarioSteps();
+    } catch (err: any) {
+      console.error('Error saving inline message:', err);
+      alert('Erro ao salvar mensagem: ' + err.message);
+    }
+  };
+
+  const handleSaveActiveNodeInline = async (stepKey: string, text: string, optionsPayload: any[]) => {
+    if (!activeScenario) return;
+
+    try {
+      const step = activeStepsRef.current[stepKey];
+      if (!step) return;
+
+      // 1. Update the step text (client_message or system_message)
+      const stepUpdate: any = {};
+      if (step.is_system_action) {
+        stepUpdate.system_message = text;
+      } else {
+        stepUpdate.client_message = text;
+      }
+
+      const { error: stepErr } = await supabase
+        .from('chat_steps')
+        .update(stepUpdate)
+        .eq('scenario_id', activeScenario.id)
+        .eq('step_key', stepKey);
+
+      if (stepErr) throw stepErr;
+
+      // 2. Update options text, points, next_step_key
+      for (const opt of optionsPayload) {
+        if (!opt.id) continue;
+        const { error: optErr } = await supabase
+          .from('chat_options')
+          .update({
+            option_text: opt.option_text,
+            points: opt.points,
+            next_step_key: opt.next_step_key
+          })
+          .eq('id', opt.id);
+
+        if (optErr) throw optErr;
+      }
+
+      // 3. Reload active scenario steps
+      await reloadActiveScenarioSteps();
+
+      // 4. Update local messages array for any matching step key
+      setMessages(prev => prev.map(m => {
+        if (m.stepKey === stepKey) {
+          if (m.optionId) {
+            // It's an option. Find updated option text
+            const updatedOpt = optionsPayload.find(o => o.id === m.optionId);
+            if (updatedOpt) {
+              return { ...m, text: updatedOpt.option_text };
+            }
+          } else {
+            // It's the step message itself (client or system message)
+            return { ...m, text };
+          }
+        }
+        return m;
+      }));
+
+      // 5. Update active operator options in the UI
+      const updatedStep = activeStepsRef.current[stepKey];
+      if (updatedStep) {
+        setCurrentOptions(updatedStep.options || []);
+      }
+    } catch (err: any) {
+      console.error('Error saving active node inline:', err);
+      alert('Erro ao salvar nó: ' + err.message);
     }
   };
 
@@ -582,6 +833,10 @@ export const SimulatorPage: React.FC = () => {
         onClearHistory={handleClearHistory}
         onLogout={logout}
         className={isMobile && sidebarHidden ? 'hidden' : ''}
+        editMode={editMode}
+        setEditMode={setEditMode}
+        onNewCategory={handleNewCategory}
+        onNewScenario={handleNewScenario}
       >
         {loadingData ? (
           <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '40px 20px', fontSize: '13px' }}>
@@ -602,6 +857,11 @@ export const SimulatorPage: React.FC = () => {
               setEvalCategoryName(catName);
               setEvalModalOpen(true);
             }}
+            editMode={editMode}
+            onEditCategory={handleEditCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onEditScenario={handleEditScenario}
+            onDeleteScenario={handleDeleteScenario}
           />
         )}
       </Sidebar>
@@ -620,6 +880,13 @@ export const SimulatorPage: React.FC = () => {
         options={currentOptions}
         onSelectOption={handleSelectOption}
         onBackMobile={() => setSidebarHidden(false)}
+        editMode={editMode}
+        isAdmin={user!.role === 'admin'}
+        onEditNode={handleEditNode}
+        activeStepKey={activeStepKey}
+        activeStepObject={activeStepKey ? activeStepsRef.current[activeStepKey] : null}
+        onSaveInlineMessage={handleSaveInlineMessage}
+        onSaveActiveNodeInline={handleSaveActiveNodeInline}
       />
 
       {/* Guidance drawer */}
@@ -651,6 +918,24 @@ export const SimulatorPage: React.FC = () => {
           setEvalModalOpen(false);
           loadInitialData();
         }}
+      />
+
+      {/* Category Editor Modal */}
+      <CategoryEditorModal
+        isOpen={isCatModalOpen}
+        onClose={() => setIsCatModalOpen(false)}
+        category={selectedCategoryForEdit}
+        onSave={loadInitialData}
+      />
+
+      {/* Scenario Editor Modal */}
+      <ScenarioEditorModal
+        isOpen={isScenarioModalOpen}
+        onClose={() => setIsScenarioModalOpen(false)}
+        scenario={selectedScenarioForEdit}
+        categories={categories}
+        onSave={loadInitialData}
+        initialNodeKey={focusedNodeKey}
       />
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { ScenarioEditorModal } from '../components/ScenarioEditorModal';
+import { CategoryEditorModal } from '../components/CategoryEditorModal';
 import { 
   BarChart2, Folder, List, Users, ShieldAlert, Database, 
   Plus, Trash2, Edit, Search, FileText, Upload, Download, 
@@ -42,10 +43,6 @@ export const AdminDashboard: React.FC = () => {
   // Category Modal Form
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
-  const [catName, setCatName] = useState('');
-  const [catPractices, setCatPractices] = useState<string[]>(['']);
-  const [catSteps, setCatSteps] = useState<string[]>(['']);
-  const [catSuggestions, setCatSuggestions] = useState<string[]>(['']);
 
   // Collaborator Modal Form
   const [isColabModalOpen, setIsColabModalOpen] = useState(false);
@@ -106,58 +103,7 @@ export const AdminDashboard: React.FC = () => {
   // --- CATEGORIES CRUD ---
   const openCategoryModal = (cat: Category | null = null) => {
     setSelectedCategory(cat);
-    if (cat) {
-      setCatName(cat.name);
-      setCatPractices(cat.practices.length > 0 ? cat.practices : ['']);
-      setCatSteps(cat.steps.length > 0 ? cat.steps : ['']);
-      setCatSuggestions(cat.suggestions.length > 0 ? cat.suggestions : ['']);
-    } else {
-      setCatName('');
-      setCatPractices(['']);
-      setCatSteps(['']);
-      setCatSuggestions(['']);
-    }
     setIsCatModalOpen(true);
-  };
-
-  const handleSaveCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = catName.trim();
-    if (!name) return alert('Nome da categoria é obrigatório.');
-
-    const practices = catPractices.map(v => v.trim()).filter(Boolean);
-    const steps = catSteps.map(v => v.trim()).filter(Boolean);
-    const suggestions = catSuggestions.map(v => v.trim()).filter(Boolean);
-
-    try {
-      const payload = {
-        name,
-        practices,
-        steps,
-        suggestions
-      };
-
-      if (selectedCategory) {
-        // Edit Category
-        const { error } = await supabase
-          .from('categories')
-          .update(payload)
-          .eq('id', selectedCategory.id);
-        if (error) throw error;
-      } else {
-        // Create Category
-        const { error } = await supabase
-          .from('categories')
-          .insert(payload);
-        if (error) throw error;
-      }
-
-      setIsCatModalOpen(false);
-      loadData();
-    } catch (err: any) {
-      console.error(err);
-      alert('Erro ao salvar categoria: ' + err.message);
-    }
   };
 
   const handleDeleteCategory = async (name: string) => {
@@ -1117,165 +1063,12 @@ export const AdminDashboard: React.FC = () => {
       />
 
       {/* --- CATEGORY MODAL --- */}
-      {isCatModalOpen && (
-        <div className="admin-modal-overlay">
-          <div className="admin-modal-content" style={{ maxWidth: '600px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '1px solid #eee', paddingBottom: '10px' }}>
-              <h2 style={{ margin: 0, fontSize: '18px' }}>
-                {selectedCategory ? 'Editar Categoria' : 'Nova Categoria'}
-              </h2>
-              <button className="icon-btn" onClick={() => setIsCatModalOpen(false)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCategory} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-              <div className="form-group">
-                <label>Nome da Categoria</label>
-                <input 
-                  type="text"
-                  placeholder="ex: Câmeras / CFTV"
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  required
-                />
-              </div>
-
-              {/* Practices */}
-              <div className="form-group">
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Boas Práticas</span>
-                  <button 
-                    type="button" 
-                    onClick={() => setCatPractices([...catPractices, ''])}
-                    className="secondary-btn small"
-                    style={{ padding: '2px 8px' }}
-                  >
-                    + Add
-                  </button>
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '15vh', overflowY: 'auto' }}>
-                  {catPractices.map((val, idx) => (
-                    <div key={idx} style={{ display: 'flex', gap: '6px' }}>
-                      <input 
-                        type="text" 
-                        placeholder="Digite instrução..."
-                        value={val}
-                        onChange={(e) => {
-                          const copy = [...catPractices];
-                          copy[idx] = e.target.value;
-                          setCatPractices(copy);
-                        }}
-                        style={{ flex: 1 }}
-                      />
-                      {catPractices.length > 1 && (
-                        <button 
-                          type="button" 
-                          onClick={() => setCatPractices(catPractices.filter((_, i) => i !== idx))}
-                          className="danger-btn small"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Steps */}
-              <div className="form-group">
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Passos Recomendados</span>
-                  <button 
-                    type="button" 
-                    onClick={() => setCatSteps([...catSteps, ''])}
-                    className="secondary-btn small"
-                    style={{ padding: '2px 8px' }}
-                  >
-                    + Add
-                  </button>
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '15vh', overflowY: 'auto' }}>
-                  {catSteps.map((val, idx) => (
-                    <div key={idx} style={{ display: 'flex', gap: '6px' }}>
-                      <input 
-                        type="text" 
-                        placeholder="Digite passo..."
-                        value={val}
-                        onChange={(e) => {
-                          const copy = [...catSteps];
-                          copy[idx] = e.target.value;
-                          setCatSteps(copy);
-                        }}
-                        style={{ flex: 1 }}
-                      />
-                      {catSteps.length > 1 && (
-                        <button 
-                          type="button" 
-                          onClick={() => setCatSteps(catSteps.filter((_, i) => i !== idx))}
-                          className="danger-btn small"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Suggestions */}
-              <div className="form-group">
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Sugestões de Solução</span>
-                  <button 
-                    type="button" 
-                    onClick={() => setCatSuggestions([...catSuggestions, ''])}
-                    className="secondary-btn small"
-                    style={{ padding: '2px 8px' }}
-                  >
-                    + Add
-                  </button>
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '15vh', overflowY: 'auto' }}>
-                  {catSuggestions.map((val, idx) => (
-                    <div key={idx} style={{ display: 'flex', gap: '6px' }}>
-                      <input 
-                        type="text" 
-                        placeholder="Digite sugestão..."
-                        value={val}
-                        onChange={(e) => {
-                          const copy = [...catSuggestions];
-                          copy[idx] = e.target.value;
-                          setCatSuggestions(copy);
-                        }}
-                        style={{ flex: 1 }}
-                      />
-                      {catSuggestions.length > 1 && (
-                        <button 
-                          type="button" 
-                          onClick={() => setCatSuggestions(catSuggestions.filter((_, i) => i !== idx))}
-                          className="danger-btn small"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="modal-buttons" style={{ borderTop: '1px solid #eee', paddingTop: '12px' }}>
-                <button type="button" className="secondary-btn" onClick={() => setIsCatModalOpen(false)}>
-                  Cancelar
-                </button>
-                <button type="submit" className="primary-btn">
-                  Salvar Categoria
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CategoryEditorModal
+        isOpen={isCatModalOpen}
+        onClose={() => setIsCatModalOpen(false)}
+        category={selectedCategory}
+        onSave={loadData}
+      />
 
       {/* --- COLLABORATOR MODAL --- */}
       {isColabModalOpen && (
